@@ -28,11 +28,13 @@ export const metadata: Metadata = {
   description:
     "Discover verified UI kits, Next.js templates, 3D assets, and design systems crafted by independent creators on PixelMart.",
   icons: {
-    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+    icon: [{ url: "/logo-icon.png", type: "image/png", sizes: "540x540" }],
+    apple: "/logo-icon.png",
   },
   openGraph: {
     siteName: "PixelMart",
     type: "website",
+    images: ["/logo.png"],
   },
 };
 

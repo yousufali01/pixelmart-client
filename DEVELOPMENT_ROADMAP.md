@@ -7,7 +7,7 @@
 - [ ] Install & init shadcn/ui; map brand tokens to CSS variables (light + dark).
 - [ ] Fonts (`next/font`), base layout (`app/layout.tsx`), `globals.css`, `lib/utils.ts`, `lib/types.ts`, `lib/constants.ts`.
 - [ ] Build shared primitives: `Container`, `MotionSection`, `SectionHeading`, `Badge`, `ThemeToggle`, `SkeletonCard`.
-- [ ] **Logo deliverables:** `Logo`/`LogoMark` components, `logo.svg`, `logo-dark.svg`, `favicon.svg` + `favicon.ico`, OG image.
+- [x] **Logo deliverables:** provided PNG artwork converted to `logo.png` (light), `logo-dark.png` (dark), `logo-icon.png` (mark/favicon) + `Logo`/`LogoMark` components, metadata icons & OG image.
 - [ ] Docs finalized (this file + the other three).
 
 ## Phase 1 — Shell & Marketing Core (Days 2–3)

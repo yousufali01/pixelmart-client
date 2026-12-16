@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Github, Mail, MapPin, Twitter } from "lucide-react";
 
-import { Logo, LogoMark } from "@/components/brand/Logo";
+import { Logo } from "@/components/brand/Logo";
 import { Separator } from "@/components/ui/separator";
 
 const COLUMNS = [
@@ -36,12 +36,7 @@ export function Footer() {
         <div className="grid grid-cols-2 gap-10 md:grid-cols-2 lg:grid-cols-4">
           {/* Brand */}
           <div className="col-span-2 lg:col-span-1">
-            <div className="flex items-center gap-2.5">
-              <LogoMark className="h-9 w-9" />
-              <span className="font-display text-xl font-bold tracking-tight text-white">
-                Pixel<span className="text-primary">Mart</span>
-              </span>
-            </div>
+            <Logo href={null} tone="dark" className="[&_img]:h-10" />
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">
               Curated multi-vendor digital marketplace for UI kits, templates, code assets, and
               creative resources.

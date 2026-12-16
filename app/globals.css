@@ -107,6 +107,15 @@
     text-wrap: balance;
   }
 
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
   .gradient-violet-navy {
     background-image: linear-gradient(
       135deg,

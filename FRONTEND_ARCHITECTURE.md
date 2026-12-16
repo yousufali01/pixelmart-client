@@ -88,10 +88,10 @@ pixelmart-client/
 ├── hooks/                         # useProducts, useCart, useAuth, useTheme, useMediaQuery
 ├── store/                         # zustand stores (auth, cart, filters)
 ├── public/
-│   ├── logo.svg                   # full logo (light)
-│   ├── logo-dark.svg              # full logo (dark backgrounds)
-│   ├── icon.svg                   # geometric P/pixel mark (favicon source)
-│   └── favicon.ico, favicon.svg
+│   ├── PixelMart Digital Marketplace Logo.png  # original source artwork (2048×768, transparent)
+│   ├── logo.png                   # full lockup, navy "Pixel" (light backgrounds)
+│   ├── logo-dark.png              # full lockup, white "Pixel" (dark/navy backgrounds)
+│   └── logo-icon.png              # isometric pixel-P mark — mark + favicon/apple-icon
 ├── FRONTEND_ARCHITECTURE.md, ROUTE_STRUCTURE.md,
 │   COMPONENT_GUIDELINES.md, DEVELOPMENT_ROADMAP.md
 └── tailwind.config.ts, components.json, tsconfig.json

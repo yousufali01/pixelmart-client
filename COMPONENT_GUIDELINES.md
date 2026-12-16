@@ -67,23 +67,20 @@
 - **`DashboardShell`**: left sidebar (collapsible, role-aware nav groups), top bar (breadcrumb, search, avatar dropdown, theme toggle); mobile: bottom-safe drawer. Active route highlighted with violet `bg-primary/10 text-primary`.
 - **`RoleGuard`**: wraps dashboard children; renders `<Skeleton>` while session resolves, redirects on mismatch.
 
-## 7. Logo & Brand Asset Spec (to implement later)
+## 7. Logo & Brand Asset Spec (implemented — provided artwork)
 
-**Mark — "Pixel P":** geometric monogram built from square pixels:
-- Concept: a bold sans-serif **P** constructed on a 4×5 pixel grid; the bowl is a hollow square of 2×2 units, and 1–2 detached "pixel" squares float at the bowl's edge (mint accent) suggesting digital assets detaching/download.
-- Silhouette reads at 16px; all shapes are axis-aligned rectangles/rounded-squares (radius ≤ 2px) — no curves except optional 12% rounding on the outer container.
-- Container option: violet `#7057FF` rounded-square tile with white/navy P for app icon; standalone P (navy) for inline use.
+**Source:** `public/PixelMart Digital Marketplace Logo.png` — isometric 3D "P" cube in violet with
+detached pixel squares and a mint accent pixel, glowing wordmark ("Pixel" + "Mart").
 
-**Wordmark:** "Pixel" in navy `#10152B` + "Mart" in violet `#7057FF`, geometric grotesk (Sora/Space Grotesk, weight 700, tracking `-0.02em`); mark sits left with 8–10px gap, sized ~0.9× cap height.
+**Delivered assets (generated from the source):**
+- `public/logo.png` — full lockup, navy "Pixel" + violet "Mart" (transparent) → light backgrounds
+- `public/logo-dark.png` — full lockup, white "Pixel" + violet "Mart" → dark/navy backgrounds
+- `public/logo-icon.png` — square icon crop (540×540, transparent) → mark + favicon/apple-touch-icon
+- `components/brand/Logo.tsx` — `Logo` (`tone: "auto" | "light" | "dark"`, `markOnly`, `href`) and
+  `LogoMark`, rendered with `next/image`; `auto` stacks light + dark variants via `dark:` classes
 
-**Files to deliver:**
-- `public/logo.svg` — mark + wordmark, navy/violet (light backgrounds)
-- `public/logo-dark.svg` — white wordmark + violet mark (dark navy backgrounds)
-- `public/logo-mark.svg`, `public/logo-mark-dark.svg` — icon only
-- `public/favicon.svg` — mark in violet tile (SVG favicon), plus generated `favicon.ico` (16/32/48) and `apple-touch-icon.png`
-- `components/marketing/Logo.tsx` — React component rendering inline SVG (currentColor-aware, `markOnly` prop) used in Navbar/Footer/auth; next to static `public/` files for OG/SEO.
-
-**Rules:** never stretch (preserve viewBox), min width 96px for full lockup, ≥24px clear space, only approved color pairs (navy/violet on light, white/violet on navy).
+**Rules:** never stretch (preserve aspect), min width ~96px for full lockup, ≥24px clear space,
+only approved pairs (navy/violet text on light, white/violet on navy), footer always uses `tone="dark"`.
 
 ## 8. Motion Guidelines
 
