@@ -1,0 +1,129 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Brand (constant across themes) */
+    --navy: 229 46% 12%; /* #10152B */
+    --violet: 249 100% 67%; /* #7057FF */
+    --violet-foreground: 0 0% 100%;
+    --mint: 163 77% 41%; /* #18B88A */
+    --mint-strong: 163 70% 30%; /* AA-safe mint text on light bg */
+    --mint-foreground: 229 46% 12%; /* navy text on mint chips */
+
+    /* shadcn/ui tokens — Light */
+    --background: 228 38% 97%; /* #F6F7FB */
+    --foreground: 229 46% 12%; /* #10152B */
+    --card: 0 0% 100%;
+    --card-foreground: 229 46% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 229 46% 12%;
+    --primary: 249 100% 67%; /* #7057FF */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 228 30% 95%;
+    --secondary-foreground: 229 46% 12%;
+    --muted: 228 30% 95%;
+    --muted-foreground: 229 10% 46%;
+    --accent: 249 96% 96%; /* violet tint */
+    --accent-foreground: 249 60% 45%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 228 28% 92%;
+    --input: 228 28% 90%;
+    --ring: 249 100% 67%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    /* Brand (constant across themes) */
+    --navy: 229 46% 12%;
+    --violet: 249 100% 67%;
+    --violet-foreground: 0 0% 100%;
+    --mint: 163 77% 41%;
+    --mint-strong: 163 77% 47%;
+    --mint-foreground: 229 46% 12%;
+
+    /* shadcn/ui tokens — Dark (navy-based) */
+    --background: 229 46% 12%; /* #10152B */
+    --foreground: 228 35% 96%;
+    --card: 229 42% 16%;
+    --card-foreground: 228 35% 96%;
+    --popover: 229 42% 16%;
+    --popover-foreground: 228 35% 96%;
+    --primary: 249 100% 67%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 229 32% 21%;
+    --secondary-foreground: 228 35% 96%;
+    --muted: 229 32% 21%;
+    --muted-foreground: 229 12% 66%;
+    --accent: 249 32% 24%;
+    --accent-foreground: 249 96% 86%;
+    --destructive: 0 63% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 229 30% 24%;
+    --input: 229 30% 26%;
+    --ring: 249 100% 67%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    @apply bg-primary/20 text-foreground;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  /* Brand-tinted shimmer for skeletons */
+  .skeleton-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      hsl(var(--muted)) 0%,
+      hsl(var(--primary) / 0.12) 50%,
+      hsl(var(--muted)) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 2s infinite linear;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .gradient-violet-navy {
+    background-image: linear-gradient(
+      135deg,
+      hsl(var(--primary)) 0%,
+      hsl(var(--navy)) 100%
+    );
+  }
+
+  .gradient-violet-navy-text {
+    background-image: linear-gradient(
+      120deg,
+      hsl(var(--primary)) 0%,
+      hsl(249 70% 55%) 55%,
+      hsl(var(--navy)) 130%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}

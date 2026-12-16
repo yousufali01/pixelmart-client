@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="PixelMart mark">
+  <!-- Geometric "Pixel P": violet tile, white pixel-built P, mint accent pixel -->
+  <rect width="48" height="48" rx="11" fill="#7057FF"/>
+  <!-- stem -->
+  <rect x="12" y="9" width="6" height="30" fill="#FFFFFF"/>
+  <!-- bowl: top bar, right bar, bottom bar (2x2 counter stays open) -->
+  <rect x="18" y="9" width="18" height="6" fill="#FFFFFF"/>
+  <rect x="30" y="9" width="6" height="18" fill="#FFFFFF"/>
+  <rect x="18" y="21" width="12" height="6" fill="#FFFFFF"/>
+  <!-- detached mint pixel -->
+  <rect x="30" y="33" width="6" height="6" fill="#18B88A"/>
+</svg>
