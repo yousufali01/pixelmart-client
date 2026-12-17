@@ -16,22 +16,84 @@ import type {
  * back to local fixtures so the public site works before the API is live.
  */
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-const TIMEOUT_MS = 4000;
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+const TIMEOUT_MS = 6000;
 const PAGE_SIZE = 6;
 
-async function apiGet<T>(path: string, fallback: T): Promise<T> {
-  if (!API_URL) return fallback;
+interface ApiEnvelope<T> {
+  success?: boolean;
+  data?: T;
+  meta?: {
+    page?: number;
+    limit?: number;
+    total?: number;
+    totalPages?: number;
+  };
+}
+
+async function apiGetEnvelope<T>(path: string): Promise<ApiEnvelope<T> | null> {
+  if (!API_URL) return null;
   try {
-    const res = await fetch(`${API_URL}${path}`, {
-      next: { revalidate: 300 },
+    const res = await fetch(`${API_URL}/api/v1${path}`, {
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`API ${res.status}`);
-    return (await res.json()) as T;
+    if (!res.ok) return null;
+    const json = (await res.json()) as ApiEnvelope<T>;
+    if (json && json.success === false) return null;
+    return json;
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+async function apiGet<T>(path: string, fallback: T): Promise<T> {
+  const envelope = await apiGetEnvelope<T>(path);
+  if (!envelope || envelope.data === undefined) return fallback;
+  return envelope.data;
+}
+
+function normalizeProduct(raw: Record<string, unknown>): Product {
+  const categoryRaw = raw.category;
+  const category =
+    typeof categoryRaw === "string"
+      ? categoryRaw
+      : (categoryRaw as { slug?: string } | null)?.slug || "ui-kits";
+
+  const creatorRaw = raw.creator ?? raw.seller;
+  const creator =
+    typeof creatorRaw === "string"
+      ? creatorRaw
+      : (creatorRaw as { name?: string; username?: string } | null)?.name ||
+        (creatorRaw as { username?: string } | null)?.username ||
+        "PixelMart Creator";
+
+  return {
+    slug: String(raw.slug || raw._id || raw.id || ""),
+    title: String(raw.title || "Untitled Product"),
+    subtitle: String(raw.subtitle || raw.shortDescription || ""),
+    description: Array.isArray(raw.description)
+      ? raw.description.map(String)
+      : raw.description
+        ? [String(raw.description)]
+        : [],
+    category: category as Product["category"],
+    price: Number(raw.price ?? 0),
+    originalPrice: raw.originalPrice != null ? Number(raw.originalPrice) : undefined,
+    rating: Number(raw.rating ?? raw.averageRating ?? 5),
+    reviews: Number(raw.reviews ?? raw.reviewCount ?? 0),
+    sales: Number(raw.sales ?? raw.salesCount ?? 0),
+    version: String(raw.version || "1.0.0"),
+    updatedAt: String(raw.updatedAt || new Date().toISOString().slice(0, 10)),
+    fileSize: String(raw.fileSize || "—"),
+    formats: Array.isArray(raw.formats) ? raw.formats.map(String) : ["ZIP"],
+    license: raw.license === "Commercial" ? "Commercial" : "Personal",
+    creator,
+    tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
+    featured: Boolean(raw.featured ?? raw.isFeatured),
+    trending: Boolean(raw.trending ?? raw.isTrending),
+    includes: Array.isArray(raw.includes) ? raw.includes.map(String) : [],
+  };
 }
 
 /* ------------------------------------------------------------------ local */
@@ -88,46 +150,64 @@ export async function getProducts(query: ProductQuery = {}): Promise<ProductPage
   if (query.rating != null) params.set("rating", String(query.rating));
   if (query.page) params.set("page", String(query.page));
 
-  const fallback = (() => {
-    const all = localFilter(query);
-    const page = Math.max(1, query.page ?? 1);
-    const start = (page - 1) * PAGE_SIZE;
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?${params.toString()}`);
+  if (envelope && Array.isArray(envelope.data)) {
+    const items = envelope.data.map(normalizeProduct);
     return {
-      items: all.slice(start, start + PAGE_SIZE),
-      total: all.length,
-      page,
-      pageSize: PAGE_SIZE,
-    } satisfies ProductPage;
-  })();
+      items,
+      total: envelope.meta?.total ?? items.length,
+      page: envelope.meta?.page ?? Math.max(1, query.page ?? 1),
+      pageSize: envelope.meta?.limit ?? PAGE_SIZE,
+    };
+  }
 
-  return apiGet<ProductPage>(`/products?${params.toString()}`, fallback);
+  const all = localFilter(query);
+  const page = Math.max(1, query.page ?? 1);
+  const start = (page - 1) * PAGE_SIZE;
+  return {
+    items: all.slice(start, start + PAGE_SIZE),
+    total: all.length,
+    page,
+    pageSize: PAGE_SIZE,
+  };
 }
 
 export async function getProduct(slug: string): Promise<Product | null> {
-  return apiGet<Product | null>(
-    `/products/${slug}`,
-    MOCK_PRODUCTS.find((p) => p.slug === slug) ?? null
-  );
+  const envelope = await apiGetEnvelope<Record<string, unknown>>(`/products/${encodeURIComponent(slug)}`);
+  if (envelope && envelope.data && typeof envelope.data === "object") {
+    return normalizeProduct(envelope.data);
+  }
+  return MOCK_PRODUCTS.find((p) => p.slug === slug) ?? null;
 }
 
 export async function getAllProducts(): Promise<Product[]> {
-  return apiGet<Product[]>("/products", MOCK_PRODUCTS);
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>("/products");
+  if (envelope && Array.isArray(envelope.data)) {
+    return envelope.data.map(normalizeProduct);
+  }
+  return MOCK_PRODUCTS;
 }
 
 export async function getFeatured(limit = 4): Promise<Product[]> {
-  const all = await apiGet<Product[]>("/products?featured=1", MOCK_PRODUCTS);
-  return all.filter((p) => p.featured).slice(0, limit);
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?featured=true&limit=${limit}`);
+  if (envelope && Array.isArray(envelope.data)) {
+    return envelope.data.map(normalizeProduct).slice(0, limit);
+  }
+  return MOCK_PRODUCTS.filter((p) => p.featured).slice(0, limit);
 }
 
 export async function getTrending(limit = 6): Promise<Product[]> {
-  const all = await apiGet<Product[]>("/products?sort=popular", MOCK_PRODUCTS);
-  return [...all].sort((a, b) => b.sales - a.sales).slice(0, limit);
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?sort=popular&limit=${limit}`);
+  if (envelope && Array.isArray(envelope.data)) {
+    return envelope.data.map(normalizeProduct).slice(0, limit);
+  }
+  return [...MOCK_PRODUCTS].sort((a, b) => b.sales - a.sales).slice(0, limit);
 }
 
 export async function getRelated(slug: string, limit = 3): Promise<Product[]> {
   const product = await getProduct(slug);
   if (!product) return [];
-  const all = await apiGet<Product[]>("/products", MOCK_PRODUCTS);
+  const all = await getAllProducts();
   return all
     .filter((p) => p.slug !== slug && p.category === product.category)
     .slice(0, limit);

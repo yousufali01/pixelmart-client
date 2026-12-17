@@ -3,7 +3,9 @@ import { ShieldCheck } from "lucide-react";
 
 import { ComingSoon } from "@/components/marketing/ComingSoon";
 import { getProduct } from "@/lib/api";
+import { requireAuth } from "@/lib/auth-server";
 
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Checkout" };
 
 export default async function CheckoutPage({
@@ -12,6 +14,7 @@ export default async function CheckoutPage({
   searchParams: Promise<{ product?: string }>;
 }) {
   const { product: slug } = await searchParams;
+  await requireAuth(slug ? `/checkout?product=${encodeURIComponent(slug)}` : "/checkout");
   const product = slug ? await getProduct(slug) : null;
 
   return (
