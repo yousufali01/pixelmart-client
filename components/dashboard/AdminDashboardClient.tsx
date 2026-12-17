@@ -36,10 +36,12 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import { useToast } from "@/providers/ToastProvider";
 
 type RecordItem = Record<string, unknown>;
 
 export function AdminDashboardClient({ adminName }: { adminName: string }) {
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("overview");
 
   // Overview
@@ -282,6 +284,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
         body: JSON.stringify({ commissionRate: num, platformFeePercent: num }),
       });
       setCommissionMsg("Platform commission updated.");
+      toast.success("Commission updated", `Platform fee set to ${num}%.`);
     } catch (err) {
       setCommissionMsg(err instanceof Error ? err.message : "Failed to update commission.");
     } finally {

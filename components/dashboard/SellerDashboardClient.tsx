@@ -33,6 +33,7 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import { useToast } from "@/providers/ToastProvider";
 
 type RecordItem = Record<string, unknown>;
 
@@ -46,6 +47,7 @@ const CATEGORY_OPTIONS = [
 ];
 
 export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("overview");
 
   // Products
@@ -249,11 +251,13 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
           method: "PATCH",
           body,
         });
+        toast.success("Product updated", "Your changes have been saved.");
       } else {
         await apiRequest("/seller/products", {
           method: "POST",
           body,
         });
+        toast.success("Product submitted", "Your product is now in review.");
       }
 
       setProductModalOpen(false);

@@ -17,11 +17,11 @@ import {
   signIn,
   type AuthUser,
 } from "@/lib/auth-client";
+import { useToast } from "@/providers/ToastProvider";
 
 const DEMO_EMAILS: Record<string, string> = {
   buyer: "buyer@pixelmart.dev",
   seller: "seller@pixelmart.dev",
-  admin: "admin@pixelmart.dev",
 };
 
 function getSafeRedirect(raw: string | null): string | null {
@@ -33,6 +33,7 @@ function getSafeRedirect(raw: string | null): string | null {
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const demoParam = searchParams.get("demo")?.toLowerCase() ?? "";
   const redirectParam = getSafeRedirect(searchParams.get("redirect"));
 
@@ -70,7 +71,9 @@ export function LoginForm() {
       });
 
       if (res.error) {
-        setError(res.error.message || "Invalid email or password.");
+        const msg = res.error.message || "Invalid email or password.";
+        setError(msg);
+        toast.error("Sign in failed", msg);
         setLoading(false);
         return;
       }
@@ -79,10 +82,12 @@ export function LoginForm() {
       const sessionRes = await authClient.getSession();
       const user = sessionRes?.data?.user as AuthUser | undefined;
       const target = redirectParam || getDashboardPath(user?.role);
+      toast.success("Signed in successfully", "Redirecting to your dashboard...");
       router.push(target);
       router.refresh();
     } catch {
       setError("Unable to sign in right now. Please try again.");
+      toast.error("Sign in failed", "Unable to connect to authentication service.");
       setLoading(false);
     }
   };

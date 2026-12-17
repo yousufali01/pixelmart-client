@@ -13,6 +13,7 @@ import { Separator } from "@/components/ui/separator";
 import { isGoogleAuthEnabled, signUp } from "@/lib/auth-client";
 import { validatePassword } from "@/lib/password";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/providers/ToastProvider";
 
 function getSafeRedirect(raw: string | null): string | null {
   if (!raw) return null;
@@ -23,6 +24,7 @@ function getSafeRedirect(raw: string | null): string | null {
 export function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const redirectParam = getSafeRedirect(searchParams.get("redirect"));
 
   const [name, setName] = React.useState("");
@@ -69,15 +71,19 @@ export function RegisterForm() {
       });
 
       if (res.error) {
-        setError(res.error.message || "Could not create account.");
+        const msg = res.error.message || "Could not create account.";
+        setError(msg);
+        toast.error("Registration failed", msg);
         setLoading(false);
         return;
       }
 
+      toast.success("Account created!", "Welcome to PixelMart.");
       router.push(redirectParam || "/dashboard/buyer");
       router.refresh();
     } catch {
       setError("Unable to register right now. Please try again.");
+      toast.error("Registration failed", "Please try again.");
       setLoading(false);
     }
   };

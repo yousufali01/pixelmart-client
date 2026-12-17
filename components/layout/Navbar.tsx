@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Shield,
   Store,
   User,
   Zap,
@@ -43,6 +42,7 @@ import {
   type AuthUser,
 } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/providers/ToastProvider";
 
 const NAV_LINKS = [
   { href: "/explore", label: "Explore Products" },
@@ -53,7 +53,6 @@ const NAV_LINKS = [
 const DEMO_ACCOUNTS = [
   { role: "Buyer", email: "buyer@pixelmart.dev", href: "/login?demo=buyer" },
   { role: "Seller", email: "seller@pixelmart.dev", href: "/login?demo=seller" },
-  { role: "Admin", email: "admin@pixelmart.dev", href: "/login?demo=admin" },
 ];
 
 function getInitials(name?: string | null, email?: string | null): string {
@@ -68,6 +67,7 @@ function getInitials(name?: string | null, email?: string | null): string {
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
+  const { toast } = useToast();
   const reduceMotion = useReducedMotion();
   const [open, setOpen] = React.useState(false);
   const [signingOut, setSigningOut] = React.useState(false);
@@ -83,8 +83,11 @@ export function Navbar() {
     try {
       await signOut();
       setOpen(false);
+      toast.success("Signed out successfully", "You have been logged out.");
       router.push("/");
       router.refresh();
+    } catch {
+      toast.error("Logout failed", "Please try again.");
     } finally {
       setSigningOut(false);
     }
@@ -92,13 +95,6 @@ export function Navbar() {
 
   const roleNavItems = React.useMemo(() => {
     if (!user) return [];
-    if (role === "ADMIN") {
-      return [
-        { href: "/dashboard/admin", label: "Admin Dashboard", icon: Shield },
-        { href: "/dashboard/seller", label: "Seller View", icon: Store },
-        { href: "/dashboard/buyer", label: "Buyer Library", icon: User },
-      ];
-    }
     if (role === "SELLER") {
       return [
         { href: "/dashboard/seller", label: "Seller Dashboard", icon: Store },

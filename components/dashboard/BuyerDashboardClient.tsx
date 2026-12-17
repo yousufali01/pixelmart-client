@@ -37,6 +37,7 @@ import {
   getId,
 } from "@/lib/dashboard-api";
 import { validatePassword } from "@/lib/password";
+import { useToast } from "@/providers/ToastProvider";
 
 interface BuyerDashboardClientProps {
   initialUser: {
@@ -50,6 +51,7 @@ interface BuyerDashboardClientProps {
 type RecordItem = Record<string, unknown>;
 
 export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps) {
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("orders");
 
   // Orders & Purchases
@@ -274,9 +276,12 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     try {
       const res = await authClient.updateUser({ name: profileName.trim() });
       if (res.error) {
-        setProfileMsg({ type: "err", text: res.error.message || "Update failed." });
+        const msg = res.error.message || "Update failed.";
+        setProfileMsg({ type: "err", text: msg });
+        toast.error("Profile update failed", msg);
       } else {
         setProfileMsg({ type: "ok", text: "Profile updated successfully." });
+        toast.success("Profile updated", "Your display name has been saved.");
       }
     } catch {
       setProfileMsg({ type: "err", text: "Could not update profile." });
@@ -301,11 +306,14 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
         revokeOtherSessions: false,
       });
       if (res.error) {
-        setPasswordMsg({ type: "err", text: res.error.message || "Password change failed." });
+        const msg = res.error.message || "Password change failed.";
+        setPasswordMsg({ type: "err", text: msg });
+        toast.error("Password update failed", msg);
       } else {
         setCurrentPassword("");
         setNewPassword("");
         setPasswordMsg({ type: "ok", text: "Password changed successfully." });
+        toast.success("Password updated", "Your new password is active.");
       }
     } catch {
       setPasswordMsg({ type: "err", text: "Could not change password." });
