@@ -13,12 +13,22 @@ export interface AuthUser {
   emailVerified?: boolean;
 }
 
+
 const getBaseUrl = () => {
   if (typeof window !== "undefined") {
-    return window.location.origin;
+    return (
+      process.env.NEXT_PUBLIC_AUTH_URL ||
+      window.location.origin
+    ).replace(/\/+$/, "");
   }
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+
+  return (
+    process.env.NEXT_PUBLIC_AUTH_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "http://localhost:3000"
+  ).replace(/\/+$/, "");
 };
+
 
 /**
  * Better Auth React client (v1.7.30).
