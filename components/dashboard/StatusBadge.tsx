@@ -1,0 +1,33 @@
+import { Badge, type BadgeProps } from "@/components/ui/badge";
+
+const STATUS_VARIANTS: Record<string, BadgeProps["variant"]> = {
+  APPROVED: "mint",
+  ACTIVE: "mint",
+  COMPLETED: "mint",
+  PAID: "mint",
+  SUCCEEDED: "mint",
+  PUBLISHED: "mint",
+  VERIFIED: "mint",
+  VISIBLE: "mint",
+  PENDING: "violet",
+  IN_REVIEW: "violet",
+  PROCESSING: "violet",
+  DRAFT: "secondary",
+  BUYER: "secondary",
+  SELLER: "violet",
+  ADMIN: "navy",
+  REJECTED: "destructive",
+  FAILED: "destructive",
+  CANCELLED: "destructive",
+  REFUNDED: "destructive",
+  BANNED: "destructive",
+  SUSPENDED: "destructive",
+  HIDDEN: "destructive",
+  FLAGGED: "destructive",
+};
+
+export function StatusBadge({ status }: { status?: string | null }) {
+  const label = (status || "UNKNOWN").toUpperCase();
+  const variant = STATUS_VARIANTS[label] ?? "outline";
+  return <Badge variant={variant}>{label.replace(/_/g, " ")}</Badge>;
+}
