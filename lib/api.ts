@@ -60,32 +60,66 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
       ? categoryRaw
       : (categoryRaw as { slug?: string } | null)?.slug || "ui-kits";
 
-  const creatorRaw = raw.creator ?? raw.seller;
+  const creatorRaw = raw.creator ?? raw.seller ?? raw.sellerId;
   const creator =
     typeof creatorRaw === "string"
       ? creatorRaw
-      : (creatorRaw as { name?: string; username?: string } | null)?.name ||
+      : (creatorRaw as { name?: string; username?: string; sellerProfile?: { shopName?: string } } | null)
+          ?.sellerProfile?.shopName ||
+        (creatorRaw as { name?: string; username?: string } | null)?.name ||
         (creatorRaw as { username?: string } | null)?.username ||
         "PixelMart Creator";
+
+  const ratingObj =
+    raw.rating && typeof raw.rating === "object"
+      ? (raw.rating as { avg?: number; count?: number })
+      : null;
+  const statsObj =
+    raw.stats && typeof raw.stats === "object"
+      ? (raw.stats as { salesCount?: number })
+      : null;
+  const fileSummaryObj =
+    raw.fileSummary && typeof raw.fileSummary === "object"
+      ? (raw.fileSummary as { totalSizeBytes?: number })
+      : null;
+
+  const basePrice = Number(raw.price ?? 0);
+  const hasSale = raw.salePrice != null && Number(raw.salePrice) < basePrice;
+
+  const sizeBytes = fileSummaryObj?.totalSizeBytes ?? 0;
+  const fileSize =
+    typeof raw.fileSize === "string" && raw.fileSize
+      ? raw.fileSize
+      : sizeBytes > 0
+        ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+        : "Digital Archive";
 
   return {
     slug: String(raw.slug || raw._id || raw.id || ""),
     title: String(raw.title || "Untitled Product"),
-    subtitle: String(raw.subtitle || raw.shortDescription || ""),
+    subtitle: String(
+      raw.subtitle ||
+        raw.shortDescription ||
+        (typeof raw.description === "string" ? raw.description.slice(0, 90) : "")
+    ),
     description: Array.isArray(raw.description)
       ? raw.description.map(String)
       : raw.description
         ? [String(raw.description)]
         : [],
     category: category as Product["category"],
-    price: Number(raw.price ?? 0),
-    originalPrice: raw.originalPrice != null ? Number(raw.originalPrice) : undefined,
-    rating: Number(raw.rating ?? raw.averageRating ?? 5),
-    reviews: Number(raw.reviews ?? raw.reviewCount ?? 0),
-    sales: Number(raw.sales ?? raw.salesCount ?? 0),
+    price: hasSale ? Number(raw.salePrice) : basePrice,
+    originalPrice: hasSale
+      ? basePrice
+      : raw.originalPrice != null
+        ? Number(raw.originalPrice)
+        : undefined,
+    rating: ratingObj ? Number(ratingObj.avg ?? 5) : Number(raw.rating ?? 5),
+    reviews: ratingObj ? Number(ratingObj.count ?? 0) : Number(raw.reviews ?? 0),
+    sales: statsObj ? Number(statsObj.salesCount ?? 0) : Number(raw.sales ?? raw.salesCount ?? 0),
     version: String(raw.version || "1.0.0"),
-    updatedAt: String(raw.updatedAt || new Date().toISOString().slice(0, 10)),
-    fileSize: String(raw.fileSize || "—"),
+    updatedAt: String(raw.updatedAt || new Date().toISOString()).slice(0, 10),
+    fileSize,
     formats: Array.isArray(raw.formats) ? raw.formats.map(String) : ["ZIP"],
     license: raw.license === "Commercial" ? "Commercial" : "Personal",
     creator,
@@ -189,16 +223,16 @@ export async function getAllProducts(): Promise<Product[]> {
 }
 
 export async function getFeatured(limit = 4): Promise<Product[]> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?featured=true&limit=${limit}`);
-  if (envelope && Array.isArray(envelope.data)) {
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products/featured?limit=${limit}`);
+  if (envelope && Array.isArray(envelope.data) && envelope.data.length > 0) {
     return envelope.data.map(normalizeProduct).slice(0, limit);
   }
   return MOCK_PRODUCTS.filter((p) => p.featured).slice(0, limit);
 }
 
 export async function getTrending(limit = 6): Promise<Product[]> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?sort=popular&limit=${limit}`);
-  if (envelope && Array.isArray(envelope.data)) {
+  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products/trending?limit=${limit}`);
+  if (envelope && Array.isArray(envelope.data) && envelope.data.length > 0) {
     return envelope.data.map(normalizeProduct).slice(0, limit);
   }
   return [...MOCK_PRODUCTS].sort((a, b) => b.sales - a.sales).slice(0, limit);

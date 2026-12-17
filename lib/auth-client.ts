@@ -35,7 +35,7 @@ export const authClient = createAuthClient({
 export const { signIn, signUp, signOut, useSession } = authClient;
 
 export const isGoogleAuthEnabled =
-  process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true";
+  process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED !== "false";
 
 /**
  * Normalizes backend role strings to a known role, defaulting to BUYER.

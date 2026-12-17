@@ -90,7 +90,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const loadOverview = React.useCallback(async () => {
     setOverviewLoading(true);
     try {
-      const res = await apiRequest<RecordItem>("/admin/overview");
+      const res = await apiGetFirst<RecordItem>(["/admin/stats", "/dashboard/admin", "/admin/overview"]);
       setOverview(res.data);
     } catch {
       setOverview(null);
@@ -116,7 +116,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     setAppsLoading(true);
     setAppsError(null);
     try {
-      const res = await apiGetFirst<unknown>(["/admin/seller-applications", "/admin/sellers"]);
+      const res = await apiGetFirst<unknown>(["/seller-applications", "/admin/seller-applications"]);
       setApplications(extractArray(res.data));
     } catch (err) {
       setAppsError(err instanceof Error ? err.message : "Failed to load seller applications.");
@@ -232,9 +232,10 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const handleApplicationDecision = async (appId: string, status: "APPROVED" | "REJECTED") => {
     setActionBusyId(appId);
     try {
-      await apiRequest(`/admin/seller-applications/${appId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
+      const action = status === "APPROVED" ? "approve" : "reject";
+      await apiRequest(`/seller-applications/${appId}/${action}`, {
+        method: "POST",
+        body: JSON.stringify({}),
       });
       await loadApplications();
     } catch (err) {
@@ -251,13 +252,10 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   ) => {
     setActionBusyId(productId);
     try {
-      await apiRequest(`/admin/products/${productId}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          approvalStatus: status,
-          status,
-          ...(reason ? { rejectionReason: reason, moderationNote: reason } : {}),
-        }),
+      const action = status === "APPROVED" ? "approve" : "reject";
+      await apiRequest(`/admin/products/${productId}/${action}`, {
+        method: "POST",
+        body: JSON.stringify(reason ? { reason } : {}),
       });
       setRejectTarget(null);
       setRejectReason("");
@@ -294,10 +292,17 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const handleReviewModeration = async (reviewId: string, status: "VISIBLE" | "HIDDEN") => {
     setActionBusyId(reviewId);
     try {
-      await apiRequest(`/admin/reviews/${reviewId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
+      if (status === "HIDDEN") {
+        await apiRequest(`/admin/reviews/${reviewId}/hide`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+      } else {
+        await apiRequest(`/admin/reviews/${reviewId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "published" }),
+        });
+      }
       await loadReviews();
     } catch (err) {
       setReviewsError(err instanceof Error ? err.message : "Failed to moderate review.");
