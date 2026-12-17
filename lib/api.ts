@@ -95,6 +95,7 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
         : "Digital Archive";
 
   return {
+    id: raw._id || raw.id ? String(raw._id || raw.id) : undefined,
     slug: String(raw.slug || raw._id || raw.id || ""),
     title: String(raw.title || "Untitled Product"),
     subtitle: String(

@@ -1,22 +1,42 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Loader2, Star } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Star } from "lucide-react";
 
+import { apiRequest } from "@/lib/dashboard-api";
 import { cn } from "@/lib/utils";
 
-export function ReviewForm() {
+export function ReviewForm({ productId }: { productId?: string }) {
   const [rating, setRating] = React.useState(5);
   const [hovered, setHovered] = React.useState(0);
   const [title, setTitle] = React.useState("");
   const [body, setBody] = React.useState("");
   const [state, setState] = React.useState<"idle" | "loading" | "done">("idle");
+  const [error, setError] = React.useState<string | null>(null);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) return;
+    setError(null);
+    if (!productId) {
+      setError("Product reference missing.");
+      return;
+    }
     setState("loading");
-    window.setTimeout(() => setState("done"), 700);
+    try {
+      await apiRequest(`/products/${encodeURIComponent(productId)}/reviews`, {
+        method: "POST",
+        body: JSON.stringify({
+          rating,
+          title: title.trim(),
+          comment: body.trim(),
+        }),
+      });
+      setState("done");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit review.");
+      setState("idle");
+    }
   };
 
   if (state === "done") {
@@ -50,8 +70,17 @@ export function ReviewForm() {
     >
       <h3 className="font-display text-base font-semibold">Write a review</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        Available to verified buyers — anyone can draft one in this demo.
+        Available to verified buyers of this product.
       </p>
+      {error && (
+        <div
+          role="alert"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="mt-4 flex items-center gap-1" role="radiogroup" aria-label="Rating">
         {[1, 2, 3, 4, 5].map((star) => (

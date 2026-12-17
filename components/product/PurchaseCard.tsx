@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BadgeCheck, Bolt, ShieldCheck, Zap } from "lucide-react";
 
+import { AddToCartButton } from "@/components/product/AddToCartButton";
 import { Avatar } from "@/components/product/Avatar";
 import { RatingStars } from "@/components/product/RatingStars";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +49,8 @@ export function PurchaseCard({ product, creator }: { product: Product; creator?:
             Buy now
           </Link>
         </Button>
-        <Button asChild variant="outline" size="lg" className="w-full">
+        <AddToCartButton product={product} />
+        <Button asChild variant="ghost" size="sm" className="w-full text-muted-foreground">
           <Link href="/contact">Contact creator</Link>
         </Button>
       </div>

@@ -1,0 +1,41 @@
+"use client";
+
+import * as React from "react";
+import { Check, ShoppingCart } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { useCart } from "@/lib/cart";
+import type { Product } from "@/lib/types";
+
+export function AddToCartButton({ product }: { product: Product }) {
+  const { addItem } = useCart();
+  const [added, setAdded] = React.useState(false);
+
+  const handleAdd = () => {
+    addItem({
+      productId: product.id || product.slug,
+      slug: product.slug,
+      title: product.title,
+      price: product.price,
+      category: product.category,
+    });
+    setAdded(true);
+    window.setTimeout(() => setAdded(false), 1600);
+  };
+
+  return (
+    <Button type="button" variant="outline" size="lg" className="w-full" onClick={handleAdd}>
+      {added ? (
+        <>
+          <Check className="h-4 w-4 text-mint" />
+          Added to Cart
+        </>
+      ) : (
+        <>
+          <ShoppingCart className="h-4 w-4" />
+          Add to Cart
+        </>
+      )}
+    </Button>
+  );
+}

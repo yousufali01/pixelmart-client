@@ -17,10 +17,12 @@ function breakdown(rating: number, total: number) {
 }
 
 export async function ReviewSection({
+  productId,
   slug,
   rating,
   reviewCount,
 }: {
+  productId?: string;
   slug: string;
   rating: number;
   reviewCount: number;
@@ -98,7 +100,7 @@ export async function ReviewSection({
             </article>
           ))}
 
-          <ReviewForm />
+          <ReviewForm productId={productId || slug} />
         </div>
       </div>
     </MotionSection>

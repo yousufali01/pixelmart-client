@@ -58,18 +58,69 @@ export function AIAssetFinder({ products }: { products: Product[] }) {
   const [prompt, setPrompt] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [matches, setMatches] = React.useState<Match[] | null>(null);
+  const [sourceNote, setSourceNote] = React.useState<string>("AI recommendations powered by PixelMart API.");
   const reduce = useReducedMotion();
 
-  const run = (value: string) => {
+  const run = async (value: string) => {
     const trimmed = value.trim();
     if (!trimmed) return;
     setPrompt(value);
     setLoading(true);
     setMatches(null);
-    window.setTimeout(() => {
-      setMatches(matchProducts(trimmed, products));
-      setLoading(false);
-    }, 750);
+    try {
+      const res = await fetch(
+        `/api/v1/recommendations/ai?query=${encodeURIComponent(trimmed)}&limit=3`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const rawItems = Array.isArray(json?.data?.recommendations)
+          ? json.data.recommendations
+          : Array.isArray(json?.data)
+            ? json.data
+            : [];
+        if (rawItems.length > 0) {
+          const mapped: Match[] = rawItems.slice(0, 3).map((item: Record<string, unknown>) => {
+            const p = (item.product as Record<string, unknown> | undefined) ?? item;
+            const ratingObj = p.rating as { avg?: number; count?: number } | undefined;
+            const statsObj = p.stats as { salesCount?: number } | undefined;
+            const prod: Product = {
+              id: p.id || p._id ? String(p.id || p._id) : undefined,
+              slug: String(p.slug || ""),
+              title: String(p.title || "Digital Asset"),
+              subtitle: String(p.description || "").slice(0, 90),
+              description: [String(p.description || "")],
+              category: (String(p.category || "ui-kits") as Product["category"]),
+              price: p.salePrice != null ? Number(p.salePrice) : Number(p.price ?? 0),
+              rating: ratingObj ? Number(ratingObj.avg ?? 5) : Number(p.rating ?? 5),
+              reviews: ratingObj ? Number(ratingObj.count ?? 0) : 0,
+              sales: statsObj ? Number(statsObj.salesCount ?? 0) : 0,
+              version: String(p.version || "1.0.0"),
+              updatedAt: String(p.updatedAt || ""),
+              fileSize: "Archive",
+              formats: ["ZIP"],
+              license: "Commercial",
+              creator: "PixelMart Creator",
+              tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
+              includes: [],
+            };
+            return {
+              product: prod,
+              reason: String(item.reason || item.why || "AI matched"),
+            };
+          });
+          setMatches(mapped);
+          setSourceNote("Matched live from PixelMart MongoDB catalog.");
+          setLoading(false);
+          return;
+        }
+      }
+    } catch {
+      // Fall back to local catalog match if API request fails
+    }
+    setMatches(matchProducts(trimmed, products));
+    setSourceNote("Matched from catalog keywords.");
+    setLoading(false);
   };
 
   return (
@@ -203,10 +254,7 @@ export function AIAssetFinder({ products }: { products: Product[] }) {
                       </li>
                     ))}
                   </ul>
-                  <p className={cn("text-[11px] text-muted-foreground")}>
-                    Recommendations are computed locally until the AI recommendation API is
-                    connected.
-                  </p>
+                  <p className={cn("text-[11px] text-muted-foreground")}>{sourceNote}</p>
                 </motion.div>
               )}
 

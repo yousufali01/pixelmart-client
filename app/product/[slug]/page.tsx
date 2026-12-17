@@ -17,7 +17,7 @@ import { formatCompact } from "@/lib/format";
 // Static mode: unknown slugs get a true 404 before rendering (generateStaticParams below).
 // NOTE for API mode (Phase 5): when NEXT_PUBLIC_API_URL serves products on demand,
 // change this to `true` so new slugs render dynamically instead of 404ing.
-export const dynamicParams = false;
+export const dynamicParams = true;
 
 export function generateStaticParams() {
   return MOCK_PRODUCTS.map((product) => ({ slug: product.slug }));
@@ -122,6 +122,7 @@ export default async function ProductPage({
 
             <div className="mt-12">
               <ReviewSection
+                productId={product.id || product.slug}
                 slug={product.slug}
                 rating={product.rating}
                 reviewCount={product.reviews}

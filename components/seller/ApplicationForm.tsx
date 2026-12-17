@@ -1,21 +1,105 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Loader2, Send } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
+import { useSession } from "@/lib/auth-client";
+import { apiRequest } from "@/lib/dashboard-api";
 import { CATEGORIES } from "@/lib/data";
 
 const STEPS_NOTE =
-  "Applications are reviewed by admins within 24–48 hours. (Demo form — nothing is sent until auth + API land in Phase 3.)";
+  "Applications are reviewed by admins within 24–48 hours. Sign in to submit your creator store application.";
 
 export function ApplicationForm() {
+  const { data: session, isPending } = useSession();
   const [state, setState] = React.useState<"idle" | "loading" | "done">("idle");
+  const [error, setError] = React.useState<string | null>(null);
+  const [existingStatus, setExistingStatus] = React.useState<string | null>(null);
 
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+  React.useEffect(() => {
+    if (!session?.user) return;
+    apiRequest<{ status?: string } | null>("/seller-applications/me")
+      .then((res) => {
+        if (res.data?.status) setExistingStatus(res.data.status);
+      })
+      .catch(() => {});
+  }, [session?.user]);
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setError(null);
+    const fd = new FormData(e.currentTarget);
+    const shopName = String(fd.get("store") || "").trim();
+    const category = String(fd.get("category") || "").trim();
+    const portfolio = String(fd.get("portfolio") || "").trim();
+    const bio = String(fd.get("bio") || "").trim();
+
+    if (shopName.length < 3) {
+      setError("Store name must be at least 3 characters.");
+      return;
+    }
+    if (bio.length < 20) {
+      setError("Please describe what you will sell (at least 20 characters).");
+      return;
+    }
+
     setState("loading");
-    window.setTimeout(() => setState("done"), 900);
+    try {
+      await apiRequest("/seller-applications", {
+        method: "POST",
+        body: JSON.stringify({
+          shopName,
+          category,
+          bio,
+          portfolioUrls: portfolio ? [portfolio] : [],
+        }),
+      });
+      setState("done");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit application.");
+      setState("idle");
+    }
   };
+
+  if (!isPending && !session?.user) {
+    return (
+      <div className="flex flex-col items-center rounded-3xl border border-border/70 bg-card px-6 py-14 text-center shadow-card">
+        <h3 className="font-display text-2xl font-bold">Sign in to apply as a Seller</h3>
+        <p className="mt-2 max-w-md text-sm text-muted-foreground">
+          You need a PixelMart account to submit a store application and track your approval status.
+        </p>
+        <div className="mt-6 flex gap-3">
+          <Button asChild size="lg">
+            <Link href="/login?redirect=/become-seller">Sign In to Apply</Link>
+          </Button>
+          <Button asChild variant="outline" size="lg">
+            <Link href="/register?redirect=/become-seller">Create Account</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (existingStatus && existingStatus !== "rejected" && state !== "done") {
+    return (
+      <div className="flex flex-col items-center rounded-3xl border border-primary/30 bg-primary/5 px-6 py-14 text-center">
+        <CheckCircle2 className="h-12 w-12 text-primary" />
+        <h3 className="mt-4 font-display text-2xl font-bold capitalize">
+          Application {existingStatus}
+        </h3>
+        <p className="mt-2 max-w-md text-sm text-muted-foreground">
+          Your seller application status is currently <strong>{existingStatus}</strong>.
+        </p>
+        <Button asChild className="mt-6">
+          <Link href={existingStatus === "approved" ? "/dashboard/seller" : "/dashboard/buyer"}>
+            Go to Dashboard
+          </Link>
+        </Button>
+      </div>
+    );
+  }
 
   if (state === "done") {
     return (
@@ -46,6 +130,15 @@ export function ApplicationForm() {
         <h3 className="font-display text-xl font-bold">Store application</h3>
         <p className="mt-1 text-sm text-muted-foreground">{STEPS_NOTE}</p>
       </div>
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label className="space-y-1.5">
