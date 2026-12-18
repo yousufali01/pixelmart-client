@@ -11,7 +11,7 @@ import { getAllProducts, getCreators, getFeatured, getTrending } from "@/lib/api
 
 export default async function HomePage() {
   const [featured, trending, creators, allProducts] = await Promise.all([
-    getFeatured(4),
+    getFeatured(6),
     getTrending(6),
     getCreators(6),
     getAllProducts(),
