@@ -21,6 +21,11 @@ const nextConfig: NextConfig = {
         source: "/api/v1/:path*",
         destination: `${apiUrl}/api/v1/:path*`,
       },
+      {
+        // Signed, short-lived buyer download links (token checked by the backend).
+        source: "/download/:token",
+        destination: `${apiUrl}/download/:token`,
+      },
     ];
   },
 };

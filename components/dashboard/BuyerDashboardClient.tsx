@@ -5,7 +5,6 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
-  ExternalLink,
   Eye,
   KeyRound,
   Loader2,
@@ -29,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import {
+  ApiError,
   apiGetFirst,
   apiRequest,
   extractArray,
@@ -36,6 +36,14 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import {
+  availabilityOf,
+  formatFileSize,
+  orderDownloadLabel,
+  startDownload,
+  toLibraryItem,
+  type LibraryItem,
+} from "@/lib/downloads";
 import { validatePassword } from "@/lib/password";
 import { useToast } from "@/providers/ToastProvider";
 
@@ -50,6 +58,19 @@ interface BuyerDashboardClientProps {
 
 type RecordItem = Record<string, unknown>;
 
+/** Per-file download state, keyed `${orderId}:${itemId}:${fileIndex}`. */
+type DownloadState = { status: "loading" } | { status: "started"; fileName: string } | { status: "error"; message: string };
+
+const fileKey = (orderId: string, itemId: string, fileIndex: number) => `${orderId}:${itemId}:${fileIndex}`;
+
+function orderTotal(order: RecordItem): unknown {
+  return order.total ?? order.totalAmount ?? order.amount ?? order.price;
+}
+
+function orderItems(order: RecordItem): RecordItem[] {
+  return Array.isArray(order.items) ? (order.items as RecordItem[]) : [];
+}
+
 export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("orders");
@@ -61,11 +82,10 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   const [selectedOrder, setSelectedOrder] = React.useState<RecordItem | null>(null);
 
   // Downloads
-  const [downloads, setDownloads] = React.useState<RecordItem[]>([]);
+  const [downloads, setDownloads] = React.useState<LibraryItem[]>([]);
   const [downloadsLoading, setDownloadsLoading] = React.useState(true);
   const [downloadsError, setDownloadsError] = React.useState<string | null>(null);
-  const [downloadingId, setDownloadingId] = React.useState<string | null>(null);
-  const [downloadNotice, setDownloadNotice] = React.useState<string | null>(null);
+  const [downloadStates, setDownloadStates] = React.useState<Record<string, DownloadState>>({});
 
   // Reviews
   const [reviews, setReviews] = React.useState<RecordItem[]>([]);
@@ -114,7 +134,11 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     setDownloadsError(null);
     try {
       const res = await apiRequest<unknown>("/downloads");
-      setDownloads(extractArray(res.data));
+      setDownloads(
+        extractArray(res.data)
+          .map(toLibraryItem)
+          .filter((item): item is LibraryItem => item !== null)
+      );
     } catch (err) {
       setDownloadsError(err instanceof Error ? err.message : "Failed to load downloads.");
     } finally {
@@ -154,36 +178,82 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   }, [loadOrders, loadDownloads, loadReviews, loadProfile]);
 
   const totalSpent = orders.reduce((sum, o) => {
+    // Only money actually paid: pending, failed, cancelled and refunded orders don't count.
     const status = String(o.status ?? "").toUpperCase();
-    if (status === "REFUNDED" || status === "CANCELLED" || status === "FAILED") return sum;
-    return sum + Number(o.totalAmount ?? o.amount ?? o.price ?? 0);
+    if (!["PAID", "COMPLETED", "SUCCEEDED", "FULFILLED", "PARTIALLY_REFUNDED"].includes(status)) return sum;
+    return sum + Number(orderTotal(o) ?? 0);
   }, 0);
 
   const completedPurchases = orders.filter((o) =>
     ["COMPLETED", "PAID", "SUCCEEDED"].includes(String(o.status ?? "").toUpperCase())
   ).length;
 
-  const handleGenerateDownload = async (item: RecordItem) => {
-    const id = getId(item);
-    const orderId = String(item.orderId ?? (item.order as RecordItem | undefined)?._id ?? "");
-    const fileId = String(item.fileId ?? item.productId ?? id);
-    setDownloadingId(id);
-    setDownloadNotice(null);
+  /** Downloads one file of one order item; only that file's button shows a spinner or error. */
+  const handleDownload = async (orderId: string, itemId: string, fileIndex: number) => {
+    const key = fileKey(orderId, itemId, fileIndex);
+    if (downloadStates[key]?.status === "loading") return;
+    setDownloadStates((prev) => ({ ...prev, [key]: { status: "loading" } }));
     try {
-      const path = orderId ? `/downloads/${orderId}/${fileId}` : `/downloads/${id}`;
-      const res = await apiRequest<RecordItem>(path, { method: orderId ? "POST" : "GET" });
-      const url = String(res.data?.url ?? res.data?.signedUrl ?? res.data?.downloadUrl ?? "");
-      if (url) {
-        window.open(url, "_blank", "noopener,noreferrer");
-        setDownloadNotice("Signed download link opened in a new tab.");
-      } else {
-        setDownloadNotice("Download link generated.");
-      }
+      const { fileName } = await startDownload(orderId, itemId, fileIndex);
+      setDownloadStates((prev) => ({ ...prev, [key]: { status: "started", fileName } }));
+      // Refresh remaining-download counts now that the backend has recorded it.
+      void loadDownloads();
     } catch (err) {
-      setDownloadNotice(err instanceof Error ? err.message : "Unable to generate download link.");
-    } finally {
-      setDownloadingId(null);
+      const message =
+        err instanceof ApiError && err.status === 401
+          ? "Your session expired. Please sign in again."
+          : err instanceof Error
+            ? err.message
+            : "Unable to start the download.";
+      setDownloadStates((prev) => ({ ...prev, [key]: { status: "error", message } }));
+      void loadDownloads();
     }
+  };
+
+  /** Download controls for one order item: one button per file, each with its own state. */
+  const renderFileButtons = (item: LibraryItem) => {
+    const availability = availabilityOf(item);
+    if (availability.state !== "available") return null;
+    return (
+      <div className="flex flex-col items-end gap-1.5">
+        {item.files.map((file) => {
+          const key = fileKey(item.orderId, item.itemId, file.index);
+          const state = downloadStates[key];
+          const loading = state?.status === "loading";
+          return (
+            <div key={key} className="flex flex-col items-end gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading}
+                aria-busy={loading}
+                onClick={() => void handleDownload(item.orderId, item.itemId, file.index)}
+                title={file.fileName}
+              >
+                {loading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span className="max-w-[160px] truncate">
+                  {loading ? "Preparing…" : item.files.length > 1 ? file.fileName : "Download"}
+                </span>
+              </Button>
+              {state?.status === "error" && (
+                <p role="alert" className="max-w-[240px] text-right text-[11px] text-destructive">
+                  {state.message}
+                </p>
+              )}
+              {state?.status === "started" && (
+                <p role="status" className="text-[11px] text-mint">
+                  Download started
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   const openNewReview = () => {
@@ -324,7 +394,12 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
 
   const tabs: TabItem[] = [
     { id: "orders", label: "Purchases & Orders", icon: ShoppingBag, badge: orders.length },
-    { id: "downloads", label: "Downloads", icon: Download, badge: downloads.length },
+    {
+      id: "downloads",
+      label: "Downloads",
+      icon: Download,
+      badge: downloads.filter((d) => availabilityOf(d).state === "available").length,
+    },
     { id: "reviews", label: "My Reviews", icon: MessageSquare, badge: reviews.length },
     { id: "profile", label: "Profile", icon: User },
   ];
@@ -343,24 +418,42 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       key: "product",
       header: "Product",
       render: (row) => {
+        const items = orderItems(row);
         const productObj = row.product as RecordItem | undefined;
-        const title = productObj?.title ?? row.productTitle ?? row.title ?? "Digital Asset";
-        return <span className="font-medium">{String(title)}</span>;
+        const first = items[0]?.title ?? productObj?.title ?? row.productTitle ?? row.title ?? "Digital Asset";
+        return (
+          <span className="font-medium">
+            {String(first)}
+            {items.length > 1 && (
+              <span className="ml-1 text-xs font-normal text-muted-foreground">+{items.length - 1} more</span>
+            )}
+          </span>
+        );
       },
     },
     {
       key: "amount",
       header: "Amount",
-      render: (row) => (
-        <span className="font-semibold">
-          {formatMoney(row.totalAmount ?? row.amount ?? row.price)}
-        </span>
-      ),
+      render: (row) => <span className="font-semibold">{formatMoney(orderTotal(row))}</span>,
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "PENDING")} />,
+      render: (row) => {
+        const access = orderDownloadLabel(row.status);
+        return (
+          <div className="space-y-1">
+            <StatusBadge status={String(row.status ?? "PENDING")} />
+            <p
+              className={`text-[11px] ${
+                access.tone === "ok" ? "text-mint" : access.tone === "off" ? "text-destructive" : "text-muted-foreground"
+              }`}
+            >
+              {access.label}
+            </p>
+          </div>
+        );
+      },
     },
     {
       key: "date",
@@ -382,20 +475,19 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     },
   ];
 
-  const downloadColumns: ColumnDef<RecordItem>[] = [
+  const downloadColumns: ColumnDef<LibraryItem>[] = [
     {
       key: "asset",
       header: "Asset",
-      render: (row) => {
-        const productObj = row.product as RecordItem | undefined;
+      render: (item) => {
+        const totalSize = item.files.reduce((sum, f) => sum + f.sizeBytes, 0);
         return (
-          <div>
-            <p className="font-medium">
-              {String(productObj?.title ?? row.productTitle ?? row.fileName ?? "Digital File")}
-            </p>
+          <div className="max-w-[260px]">
+            <p className="truncate font-medium">{item.title}</p>
             <p className="text-xs text-muted-foreground">
-              {String(row.fileSize ?? productObj?.fileSize ?? "Archive")} ·{" "}
-              {String(row.license ?? "Standard License")}
+              {item.files.length} file{item.files.length === 1 ? "" : "s"}
+              {totalSize > 0 && ` · ${formatFileSize(totalSize)}`}
+              {item.orderNumber && ` · #${item.orderNumber.slice(-8)}`}
             </p>
           </div>
         );
@@ -404,35 +496,72 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     {
       key: "status",
       header: "Access",
-      render: (row) => <StatusBadge status={String(row.status ?? "ACTIVE")} />,
+      render: (item) => {
+        const availability = availabilityOf(item);
+        switch (availability.state) {
+          case "available":
+            return (
+              <div className="space-y-1">
+                <StatusBadge status="ACTIVE" />
+                <p className="text-[11px] text-muted-foreground">
+                  {availability.remaining} of {availability.max} downloads left
+                </p>
+              </div>
+            );
+          case "limit":
+            return (
+              <div className="space-y-1">
+                <StatusBadge status="LIMIT_REACHED" />
+                <p className="text-[11px] text-muted-foreground">All {availability.max} downloads used</p>
+              </div>
+            );
+          case "revoked":
+            return (
+              <div className="space-y-1">
+                <StatusBadge status="REVOKED" />
+                <p className="text-[11px] text-destructive">{availability.reason}</p>
+              </div>
+            );
+          case "unpaid":
+            return (
+              <div className="space-y-1">
+                <StatusBadge status="PENDING" />
+                <p className="text-[11px] text-muted-foreground">{availability.reason}</p>
+              </div>
+            );
+          default:
+            return <span className="text-xs text-muted-foreground">No files attached</span>;
+        }
+      },
     },
     {
       key: "date",
       header: "Purchased",
-      render: (row) => (
-        <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>
+      render: (item) => (
+        <div className="text-xs text-muted-foreground">
+          <p>{formatDate(item.purchasedAt)}</p>
+          {Boolean(item.lastDownloadedAt) && <p>Last: {formatDate(item.lastDownloadedAt)}</p>}
+        </div>
       ),
     },
     {
       key: "action",
       header: "Download",
       className: "text-right",
-      render: (row) => {
-        const id = getId(row);
-        const revoked = String(row.status ?? "").toUpperCase() === "REVOKED";
+      render: (item) => {
+        const availability = availabilityOf(item);
+        if (availability.state === "available") return renderFileButtons(item);
+        const label =
+          availability.state === "limit"
+            ? "Limit reached"
+            : availability.state === "revoked"
+              ? "Revoked"
+              : availability.state === "unpaid"
+                ? "Awaiting payment"
+                : "Unavailable";
         return (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={revoked || downloadingId === id}
-            onClick={() => handleGenerateDownload(row)}
-          >
-            {downloadingId === id ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <ExternalLink className="h-3.5 w-3.5" />
-            )}
-            {revoked ? "Revoked" : "Get Link"}
+          <Button size="sm" variant="outline" disabled>
+            {label}
           </Button>
         );
       },
@@ -559,17 +688,12 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
 
       {activeTab === "downloads" && (
         <div className="space-y-4">
-          {downloadNotice && (
-            <div className="rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
-              {downloadNotice}
-            </div>
-          )}
           <DataTable
             title="Downloads Library"
-            description="Generate short-lived signed URLs for your purchased digital files."
+            description="Each download uses a short-lived signed link created just for you."
             columns={downloadColumns}
             data={downloads}
-            rowKey={(row, idx) => getId(row) || String(idx)}
+            rowKey={(item) => item.key}
             loading={downloadsLoading}
             error={downloadsError}
             onRetry={loadDownloads}
@@ -703,7 +827,11 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
         open={Boolean(selectedOrder)}
         onOpenChange={(open) => !open && setSelectedOrder(null)}
         title="Order Details"
-        description={selectedOrder ? `Order #${getId(selectedOrder).slice(-8)}` : undefined}
+        description={
+          selectedOrder
+            ? `Order #${String(selectedOrder.orderNumber ?? getId(selectedOrder)).slice(-8)}`
+            : undefined
+        }
       >
         {selectedOrder && (
           <div className="space-y-3 text-sm">
@@ -714,13 +842,48 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
             <div className="flex items-center justify-between px-1">
               <span className="text-muted-foreground">Amount</span>
               <span className="font-semibold">
-                {formatMoney(selectedOrder.totalAmount ?? selectedOrder.amount ?? selectedOrder.price)}
+                {formatMoney(orderTotal(selectedOrder))}
               </span>
             </div>
             <div className="flex items-center justify-between px-1">
               <span className="text-muted-foreground">Created</span>
               <span>{formatDate(selectedOrder.createdAt)}</span>
             </div>
+            <div className="px-1 text-xs text-muted-foreground">
+              {orderDownloadLabel(selectedOrder.status).label}
+            </div>
+            {orderItems(selectedOrder).length > 0 && (
+              <ul className="space-y-2 rounded-xl border border-border/70 p-3">
+                {orderItems(selectedOrder).map((orderItem, idx) => {
+                  const itemId = String(orderItem.id ?? orderItem._id ?? "");
+                  const libraryItem = downloads.find(
+                    (d) => d.orderId === getId(selectedOrder) && d.itemId === itemId
+                  );
+                  const availability = libraryItem ? availabilityOf(libraryItem) : null;
+                  return (
+                    <li key={itemId || idx} className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{String(orderItem.title ?? "Digital product")}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatMoney(orderItem.lineTotal ?? orderItem.unitPrice)}
+                          {availability?.state === "available" &&
+                            ` · ${availability.remaining} of ${availability.max} downloads left`}
+                          {availability?.state === "limit" && " · download limit reached"}
+                          {availability?.state === "revoked" && ` · ${availability.reason}`}
+                        </p>
+                      </div>
+                      {libraryItem ? (
+                        renderFileButtons(libraryItem)
+                      ) : (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {orderDownloadLabel(selectedOrder.status).tone === "ok" ? "Not downloadable" : "Locked"}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
             {Boolean(selectedOrder.paymentIntentId || selectedOrder.stripeSessionId) && (
               <div className="flex items-center justify-between px-1">
                 <span className="text-muted-foreground">Payment Ref</span>
