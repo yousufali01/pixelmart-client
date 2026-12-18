@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  ShieldCheck,
   Store,
   User,
   Zap,
@@ -46,9 +47,16 @@ import { useToast } from "@/providers/ToastProvider";
 
 const NAV_LINKS = [
   { href: "/explore", label: "Explore Products" },
+  { href: "/categories", label: "Categories" },
   { href: "/about", label: "About Us" },
   { href: "/contact", label: "Contact" },
 ];
+
+const ROLE_BADGE: Record<"BUYER" | "SELLER" | "ADMIN", "violet" | "mint" | "navy"> = {
+  BUYER: "violet",
+  SELLER: "mint",
+  ADMIN: "navy",
+};
 
 const DEMO_ACCOUNTS = [
   { role: "Buyer", email: "buyer@pixelmart.dev", href: "/login?demo=buyer" },
@@ -95,6 +103,13 @@ export function Navbar() {
 
   const roleNavItems = React.useMemo(() => {
     if (!user) return [];
+    if (role === "ADMIN") {
+      return [
+        { href: "/dashboard/admin", label: "Admin Dashboard", icon: ShieldCheck },
+        { href: "/dashboard/seller", label: "Seller Dashboard", icon: Store },
+        { href: "/dashboard/buyer", label: "Buyer Dashboard", icon: User },
+      ];
+    }
     if (role === "SELLER") {
       return [
         { href: "/dashboard/seller", label: "Seller Dashboard", icon: Store },
@@ -105,31 +120,33 @@ export function Navbar() {
   }, [user, role]);
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-border/70 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
-      <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:h-[72px]">
+    <header className="sticky top-0 z-40 w-full border-b border-border/70 bg-background/80 shadow-[0_1px_0_0_hsl(var(--border)/0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
+      <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-[72px] lg:gap-4">
         {/* Brand */}
-        <Logo className="shrink-0" />
+        <Logo className="shrink-0 transition-transform duration-200 hover:scale-[1.02]" priority />
 
         {/* Desktop nav */}
-        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+        <nav aria-label="Main" className="hidden items-center gap-0.5 rounded-full border border-border/60 bg-card/50 p-1 lg:flex">
           {NAV_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}
+              aria-current={isActive(link.href) ? "page" : undefined}
               className={cn(
-                "relative rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                "relative rounded-full px-3.5 py-2 text-sm font-medium transition-colors duration-200",
                 isActive(link.href)
                   ? "text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
               )}
             >
-              {link.label}
               {isActive(link.href) && (
                 <motion.span
-                  layoutId="nav-underline"
-                  className="absolute inset-x-3 -bottom-0.5 h-0.5 rounded-full bg-primary"
+                  layoutId="nav-pill"
+                  className="absolute inset-0 -z-10 rounded-full bg-primary/10"
+                  transition={{ type: "spring", stiffness: 400, damping: 34 }}
                 />
               )}
+              <span className="relative">{link.label}</span>
             </Link>
           ))}
         </nav>
@@ -171,10 +188,10 @@ export function Navbar() {
           <ThemeToggle />
 
           {isPending ? (
-            <div className="h-9 w-28 animate-pulse rounded-xl bg-muted" />
+            <div className="h-9 w-40 animate-pulse rounded-full bg-muted" />
           ) : user ? (
             <>
-              <Button asChild variant="ghost" size="sm">
+              <Button asChild variant="ghost" size="sm" className="rounded-full">
                 <Link href={getDashboardPath(role)}>
                   <LayoutDashboard className="h-4 w-4" />
                   Dashboard
@@ -182,8 +199,12 @@ export function Navbar() {
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="gap-2 pl-1.5 pr-2.5">
-                    <Avatar className="h-6 w-6">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-2 rounded-full pl-1.5 pr-2.5 transition-all duration-200 hover:border-primary/40 hover:bg-primary/5"
+                  >
+                    <Avatar className="h-6 w-6 ring-2 ring-primary/20">
                       {user.image && <AvatarImage src={user.image} alt={user.name} />}
                       <AvatarFallback className="bg-primary/15 text-[11px] font-semibold text-primary">
                         {getInitials(user.name, user.email)}
@@ -192,14 +213,14 @@ export function Navbar() {
                     <span className="max-w-[110px] truncate text-sm font-medium">
                       {user.name || user.email}
                     </span>
-                    <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                    <ChevronDown className="h-3.5 w-3.5 opacity-60 transition-transform duration-200" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuContent align="end" className="w-64">
                   <DropdownMenuLabel className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-semibold">{user.name || "Account"}</span>
-                      <Badge variant="violet" className="text-[10px]">
+                      <Badge variant={ROLE_BADGE[role]} className="shrink-0 text-[10px] uppercase">
                         {role}
                       </Badge>
                     </div>
@@ -230,11 +251,11 @@ export function Navbar() {
             </>
           ) : (
             <>
-              <Button asChild variant="ghost" size="sm">
+              <Button asChild variant="ghost" size="sm" className="rounded-full">
                 <Link href="/login">Login</Link>
               </Button>
-              <Button asChild size="sm">
-                <Link href="/register">Get Started</Link>
+              <Button asChild size="sm" className="rounded-full">
+                <Link href="/register">Sign Up</Link>
               </Button>
             </>
           )}
@@ -273,14 +294,18 @@ export function Navbar() {
                     <Link
                       href={link.href}
                       onClick={() => setOpen(false)}
+                      aria-current={isActive(link.href) ? "page" : undefined}
                       className={cn(
-                        "flex items-center justify-between rounded-xl px-4 py-3 text-base font-medium transition-colors",
+                        "flex items-center justify-between rounded-xl px-4 py-3 text-base font-medium transition-colors duration-200",
                         isActive(link.href)
                           ? "bg-primary/10 text-primary"
                           : "text-foreground hover:bg-accent"
                       )}
                     >
                       {link.label}
+                      {isActive(link.href) && (
+                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary" />
+                      )}
                     </Link>
                   </motion.div>
                 ))}
@@ -289,12 +314,20 @@ export function Navbar() {
               <div className="mt-auto flex flex-col gap-2 border-t border-border p-5">
                 {user ? (
                   <>
-                    <div className="mb-2 flex items-center justify-between rounded-xl bg-muted/60 px-3 py-2.5">
-                      <div className="min-w-0">
+                    <div className="mb-2 flex items-center gap-3 rounded-xl bg-muted/60 px-3 py-2.5">
+                      <Avatar className="h-9 w-9 ring-2 ring-primary/20">
+                        {user.image && <AvatarImage src={user.image} alt={user.name} />}
+                        <AvatarFallback className="bg-primary/15 text-xs font-semibold text-primary">
+                          {getInitials(user.name, user.email)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{user.name || "Account"}</p>
                         <p className="truncate text-xs text-muted-foreground">{user.email}</p>
                       </div>
-                      <Badge variant="violet">{role}</Badge>
+                      <Badge variant={ROLE_BADGE[role]} className="shrink-0 uppercase">
+                        {role}
+                      </Badge>
                     </div>
                     <Button
                       variant="destructive"
@@ -327,7 +360,7 @@ export function Navbar() {
                     </Button>
                     <Button asChild className="w-full">
                       <Link href="/register" onClick={() => setOpen(false)}>
-                        Get Started
+                        Sign Up
                       </Link>
                     </Button>
                   </>
