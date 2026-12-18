@@ -18,12 +18,17 @@ export function GoogleAuthButton({
   onError,
 }: GoogleAuthButtonProps) {
   const [loading, setLoading] = React.useState(false);
+  const inFlightRef = React.useRef(false);
 
   if (!isGoogleAuthEnabled) {
     return null;
   }
 
   const handleGoogleSignIn = async () => {
+    // Prevent duplicate OAuth starts (double-click / repeated taps) which would
+    // overwrite the state cookie and cause state_mismatch on callback.
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -37,10 +42,14 @@ export function GoogleAuthButton({
       if (res?.error) {
         onError?.(res.error.message || "Google sign-in failed.");
         setLoading(false);
+        inFlightRef.current = false;
       }
+      // On success Better Auth redirects the browser to Google; keep the guard
+      // locked until unload so a second request cannot race the state cookie.
     } catch {
       onError?.("Unable to start Google sign-in. Please try again.");
       setLoading(false);
+      inFlightRef.current = false;
     }
   };
 
