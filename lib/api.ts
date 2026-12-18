@@ -61,13 +61,22 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
       : (categoryRaw as { slug?: string } | null)?.slug || "ui-kits";
 
   const creatorRaw = raw.creator ?? raw.seller ?? raw.sellerId;
+  const creatorObj =
+    creatorRaw && typeof creatorRaw === "object"
+      ? (creatorRaw as {
+          shopName?: string;
+          name?: string;
+          username?: string;
+          sellerProfile?: { shopName?: string };
+        })
+      : null;
   const creator =
     typeof creatorRaw === "string"
       ? creatorRaw
-      : (creatorRaw as { name?: string; username?: string; sellerProfile?: { shopName?: string } } | null)
-          ?.sellerProfile?.shopName ||
-        (creatorRaw as { name?: string; username?: string } | null)?.name ||
-        (creatorRaw as { username?: string } | null)?.username ||
+      : creatorObj?.shopName ||
+        creatorObj?.sellerProfile?.shopName ||
+        creatorObj?.name ||
+        creatorObj?.username ||
         "PixelMart Creator";
 
   const ratingObj =
