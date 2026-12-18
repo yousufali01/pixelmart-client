@@ -6,6 +6,7 @@ import { ShieldCheck } from "lucide-react";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { Logo } from "@/components/brand/Logo";
 import { getDashboardPath, getServerSession } from "@/lib/auth-server";
+import { getSafeRedirect } from "@/lib/redirect";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,16 @@ export const metadata: Metadata = {
   description: "Sign in to your PixelMart account to access your purchases, downloads, and dashboards.",
 };
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ redirect?: string }>;
+}) {
   const session = await getServerSession();
   if (session) {
-    redirect(getDashboardPath(session.user.role));
+    // Already signed in: continue to the page that asked for login (e.g. checkout).
+    const { redirect: target } = await searchParams;
+    redirect(getSafeRedirect(target) ?? getDashboardPath(session.user.role));
   }
 
   return (

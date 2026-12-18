@@ -13,13 +13,8 @@ import { Separator } from "@/components/ui/separator";
 import { isGoogleAuthEnabled, signUp } from "@/lib/auth-client";
 import { validatePassword } from "@/lib/password";
 import { cn } from "@/lib/utils";
+import { getSafeRedirect } from "@/lib/redirect";
 import { useToast } from "@/providers/ToastProvider";
-
-function getSafeRedirect(raw: string | null): string | null {
-  if (!raw) return null;
-  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
-  return null;
-}
 
 export function RegisterForm() {
   const router = useRouter();

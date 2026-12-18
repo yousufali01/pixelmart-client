@@ -6,7 +6,10 @@ export interface CartItem {
   productId: string;
   slug: string;
   title: string;
+  /** Price charged (the sale price when a sale is on). */
   price: number;
+  /** Regular price when the item was on sale; used to show the discount. */
+  originalPrice?: number;
   category: string;
   quantity: number;
 }
@@ -49,6 +52,28 @@ export function addToCart(item: Omit<CartItem, "quantity">) {
 
 export function removeFromCart(slug: string) {
   writeStorage(readStorage().filter((i) => i.slug !== slug));
+}
+
+/** Removes purchased products (by product id) and keeps everything else in the cart. */
+export function removePurchasedFromCart(productIds: string[]) {
+  const bought = new Set(productIds);
+  const items = readStorage();
+  const remaining = items.filter((i) => !bought.has(i.productId));
+  if (remaining.length !== items.length) writeStorage(remaining);
+}
+
+/** Replaces stored prices with current catalog prices (by slug). */
+export function updateCartPrices(updates: Record<string, { price: number; originalPrice?: number; title?: string }>) {
+  const items = readStorage();
+  let changed = false;
+  const next = items.map((i) => {
+    const u = updates[i.slug];
+    if (!u) return i;
+    if (u.price === i.price && u.originalPrice === i.originalPrice && (!u.title || u.title === i.title)) return i;
+    changed = true;
+    return { ...i, price: u.price, originalPrice: u.originalPrice, title: u.title || i.title };
+  });
+  if (changed) writeStorage(next);
 }
 
 export function clearCart() {

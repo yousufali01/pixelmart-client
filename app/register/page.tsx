@@ -6,6 +6,7 @@ import { Sparkles } from "lucide-react";
 import { RegisterForm } from "@/components/auth/RegisterForm";
 import { Logo } from "@/components/brand/Logo";
 import { getDashboardPath, getServerSession } from "@/lib/auth-server";
+import { getSafeRedirect } from "@/lib/redirect";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,16 @@ export const metadata: Metadata = {
   description: "Create a free PixelMart Buyer account to purchase, download, and review digital products.",
 };
 
-export default async function RegisterPage() {
+export default async function RegisterPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ redirect?: string }>;
+}) {
   const session = await getServerSession();
   if (session) {
-    redirect(getDashboardPath(session.user.role));
+    // Already signed in: continue to the page that asked for login (e.g. checkout).
+    const { redirect: target } = await searchParams;
+    redirect(getSafeRedirect(target) ?? getDashboardPath(session.user.role));
   }
 
   return (

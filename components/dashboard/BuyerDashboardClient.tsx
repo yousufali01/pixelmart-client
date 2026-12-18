@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  CreditCard,
   Download,
   Eye,
   KeyRound,
@@ -36,6 +37,7 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import { startStripeCheckout } from "@/lib/checkout";
 import {
   availabilityOf,
   formatFileSize,
@@ -80,6 +82,10 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   const [ordersLoading, setOrdersLoading] = React.useState(true);
   const [ordersError, setOrdersError] = React.useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = React.useState<RecordItem | null>(null);
+  const [orderPayment, setOrderPayment] = React.useState<RecordItem | null>(null);
+  const [orderPaymentLoading, setOrderPaymentLoading] = React.useState(false);
+  const [payingOrderId, setPayingOrderId] = React.useState<string | null>(null);
+  const [payError, setPayError] = React.useState<{ orderId: string; message: string } | null>(null);
 
   // Downloads
   const [downloads, setDownloads] = React.useState<LibraryItem[]>([]);
@@ -120,7 +126,7 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     setOrdersLoading(true);
     setOrdersError(null);
     try {
-      const res = await apiGetFirst<unknown>(["/orders/my", "/orders"]);
+      const res = await apiRequest<unknown>("/orders?limit=50");
       setOrders(extractArray(res.data));
     } catch (err) {
       setOrdersError(err instanceof Error ? err.message : "Failed to load orders.");
@@ -254,6 +260,38 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
         })}
       </div>
     );
+  };
+
+  /** Opens an order and loads its payment record (status, decline reason, refunds). */
+  const openOrder = (order: RecordItem) => {
+    setSelectedOrder(order);
+    setOrderPayment(null);
+    setPayError(null);
+    const paymentId = String(order.paymentId ?? "");
+    if (!paymentId) return;
+    setOrderPaymentLoading(true);
+    apiRequest<RecordItem>(`/payments/${encodeURIComponent(paymentId)}`)
+      .then((res) => setOrderPayment(res.data ?? null))
+      .catch(() => setOrderPayment(null))
+      .finally(() => setOrderPaymentLoading(false));
+  };
+
+  /** Resumes Stripe Checkout for an unpaid or failed order (the backend reuses an open session). */
+  const completePayment = async (order: RecordItem) => {
+    const orderId = getId(order);
+    setPayingOrderId(orderId);
+    setPayError(null);
+    try {
+      const url = await startStripeCheckout({
+        orderId,
+        productIds: orderItems(order).map((i) => String(i.productId ?? "")).filter(Boolean),
+        fromCart: false,
+      });
+      window.location.assign(url);
+    } catch (err) {
+      setPayError({ orderId, message: err instanceof Error ? err.message : "Unable to start payment." });
+      setPayingOrderId(null);
+    }
   };
 
   const openNewReview = () => {
@@ -466,12 +504,31 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       key: "actions",
       header: "Details",
       className: "text-right",
-      render: (row) => (
-        <Button variant="ghost" size="sm" onClick={() => setSelectedOrder(row)}>
-          <Eye className="h-4 w-4" />
-          View
-        </Button>
-      ),
+      render: (row) => {
+        const status = String(row.status ?? "").toLowerCase();
+        const id = getId(row);
+        return (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex justify-end gap-1">
+              {(status === "pending" || status === "failed") && (
+                <Button size="sm" variant="outline" disabled={payingOrderId === id} onClick={() => void completePayment(row)}>
+                  {payingOrderId === id ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
+                  {status === "failed" ? "Retry payment" : "Complete payment"}
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => openOrder(row)}>
+                <Eye className="h-4 w-4" />
+                View
+              </Button>
+            </div>
+            {payError?.orderId === id && (
+              <p role="alert" className="max-w-[220px] text-right text-[11px] text-destructive">
+                {payError.message}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -884,13 +941,65 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                 })}
               </ul>
             )}
-            {Boolean(selectedOrder.paymentIntentId || selectedOrder.stripeSessionId) && (
-              <div className="flex items-center justify-between px-1">
-                <span className="text-muted-foreground">Payment Ref</span>
-                <span className="font-mono text-xs">
-                  {String(selectedOrder.paymentIntentId ?? selectedOrder.stripeSessionId)}
+            {Number(selectedOrder.subtotal ?? 0) > Number(orderTotal(selectedOrder) ?? 0) && (
+              <div className="flex items-center justify-between px-1 text-xs">
+                <span className="text-muted-foreground">Subtotal / discount</span>
+                <span>
+                  {formatMoney(selectedOrder.subtotal)} · −
+                  {formatMoney(Number(selectedOrder.subtotal) - Number(orderTotal(selectedOrder)))}
                 </span>
               </div>
+            )}
+            <div className="flex items-center justify-between px-1">
+              <span className="text-muted-foreground">Payment</span>
+              {orderPaymentLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              ) : orderPayment ? (
+                <StatusBadge status={String(orderPayment.status ?? "")} />
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  {selectedOrder.paymentId ? "Unavailable" : "Not started"}
+                </span>
+              )}
+            </div>
+            {Boolean(orderPayment?.failureMessage) && (
+              <p className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {String(orderPayment?.failureMessage)}
+              </p>
+            )}
+            {Number(orderPayment?.refundedAmount ?? 0) > 0 && (
+              <div className="flex items-center justify-between px-1 text-xs">
+                <span className="text-muted-foreground">Refunded</span>
+                <span>
+                  {formatMoney(orderPayment?.refundedAmount)}
+                  {orderPayment?.refundedAt ? ` · ${formatDate(orderPayment.refundedAt)}` : ""}
+                </span>
+              </div>
+            )}
+            {Boolean(selectedOrder.paidAt) && (
+              <div className="flex items-center justify-between px-1">
+                <span className="text-muted-foreground">Paid</span>
+                <span>{formatDate(selectedOrder.paidAt)}</span>
+              </div>
+            )}
+            {["pending", "failed"].includes(String(selectedOrder.status ?? "").toLowerCase()) && (
+              <Button
+                className="w-full"
+                disabled={payingOrderId === getId(selectedOrder)}
+                onClick={() => void completePayment(selectedOrder)}
+              >
+                {payingOrderId === getId(selectedOrder) ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CreditCard className="h-4 w-4" />
+                )}
+                {String(selectedOrder.status).toLowerCase() === "failed" ? "Retry payment" : "Complete payment"}
+              </Button>
+            )}
+            {payError?.orderId === getId(selectedOrder) && (
+              <p role="alert" className="text-xs text-destructive">
+                {payError.message}
+              </p>
             )}
           </div>
         )}

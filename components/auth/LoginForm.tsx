@@ -17,18 +17,13 @@ import {
   signIn,
   type AuthUser,
 } from "@/lib/auth-client";
+import { getSafeRedirect } from "@/lib/redirect";
 import { useToast } from "@/providers/ToastProvider";
 
 const DEMO_EMAILS: Record<string, string> = {
   buyer: "buyer@pixelmart.dev",
   seller: "seller@pixelmart.dev",
 };
-
-function getSafeRedirect(raw: string | null): string | null {
-  if (!raw) return null;
-  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
-  return null;
-}
 
 export function LoginForm() {
   const router = useRouter();

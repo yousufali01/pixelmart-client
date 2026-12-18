@@ -8,9 +8,21 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useCart } from "@/lib/cart";
-import { apiRequest, formatMoney } from "@/lib/dashboard-api";
+import { updateCartPrices, useCart, type CartItem } from "@/lib/cart";
+import { startStripeCheckout } from "@/lib/checkout";
+import { ApiError, apiRequest, formatMoney } from "@/lib/dashboard-api";
 import type { Product } from "@/lib/types";
+
+type RecordItem = Record<string, unknown>;
+
+/** Live catalog price for a product (sale price wins when lower). */
+function livePrice(product: RecordItem): { price: number; originalPrice?: number; title?: string } | null {
+  const base = Number(product.price);
+  if (!Number.isFinite(base)) return null;
+  const sale = product.salePrice === null || product.salePrice === undefined ? NaN : Number(product.salePrice);
+  const onSale = Number.isFinite(sale) && sale < base;
+  return { price: onSale ? sale : base, originalPrice: onSale ? base : undefined, title: String(product.title ?? "") || undefined };
+}
 
 interface CheckoutClientProps {
   directProduct: Product | null;
@@ -23,7 +35,7 @@ interface CheckoutClientProps {
 export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
   const { items: cartItems, removeItem } = useCart();
 
-  const checkoutItems = React.useMemo(() => {
+  const checkoutItems: CartItem[] = React.useMemo(() => {
     if (directProduct) {
       return [
         {
@@ -31,6 +43,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
           slug: directProduct.slug,
           title: directProduct.title,
           price: directProduct.price,
+          originalPrice: directProduct.originalPrice,
           category: directProduct.category,
           quantity: 1,
         },
@@ -39,65 +52,91 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
     return cartItems;
   }, [directProduct, cartItems]);
 
+  // Cart prices were saved when items were added: refresh them from the live
+  // catalog so the summary matches what the server will charge.
+  const [unavailable, setUnavailable] = React.useState<string[]>([]);
+  const [pricesChecked, setPricesChecked] = React.useState(Boolean(directProduct));
+  const cartSlugs = cartItems.map((i) => i.slug).join("|");
+  React.useEffect(() => {
+    if (directProduct || !cartSlugs) {
+      setPricesChecked(true);
+      return;
+    }
+    let cancelled = false;
+    setPricesChecked(false);
+    (async () => {
+      const updates: Record<string, { price: number; originalPrice?: number; title?: string }> = {};
+      const missing: string[] = [];
+      await Promise.all(
+        cartSlugs.split("|").map(async (slug) => {
+          try {
+            const res = await apiRequest<RecordItem>(`/products/${encodeURIComponent(slug)}`);
+            const live = res.data ? livePrice(res.data) : null;
+            if (live) updates[slug] = live;
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 404) missing.push(slug);
+          }
+        })
+      );
+      if (cancelled) return;
+      updateCartPrices(updates);
+      setUnavailable(missing);
+      setPricesChecked(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [directProduct, cartSlugs]);
+
   const [billingName, setBillingName] = React.useState(user.name);
   const [billingEmail, setBillingEmail] = React.useState(user.email);
   const [country, setCountry] = React.useState("US");
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // The order created for this exact item list; reused if starting Stripe fails,
+  // so a retry never creates a duplicate order.
+  const createdOrder = React.useRef<{ signature: string; orderId: string } | null>(null);
 
-  const subtotal = checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const subtotal = checkoutItems.reduce(
+    (sum, item) => sum + (item.originalPrice ?? item.price) * item.quantity,
+    0
+  );
+  const total = checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const discount = Math.max(0, Math.round((subtotal - total) * 100) / 100);
+  const blocked = unavailable.length > 0 || !pricesChecked;
 
   const handlePayWithStripe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (checkoutItems.length === 0) return;
+    if (checkoutItems.length === 0 || submitting || blocked) return;
     setError(null);
     setSubmitting(true);
 
+    const productIds = checkoutItems.map((i) => i.productId);
+    const signature = checkoutItems.map((i) => `${i.productId}x${i.quantity}`).sort().join(",");
+
     try {
-      // 1. Create server-authoritative order
-      const orderRes = await apiRequest<{ _id?: string; id?: string; order?: { _id?: string; id?: string } }>(
-        "/orders",
-        {
+      let orderId = createdOrder.current?.signature === signature ? createdOrder.current.orderId : "";
+      if (!orderId) {
+        // 1. Server-authoritative order: prices and totals are computed by the backend.
+        const orderRes = await apiRequest<RecordItem>("/orders", {
           method: "POST",
           body: JSON.stringify({
-            items: checkoutItems.map((i) => ({
-              productId: i.productId,
-              quantity: i.quantity,
-            })),
+            items: checkoutItems.map((i) => ({ productId: i.productId, quantity: i.quantity })),
             billingDetails: {
               name: billingName.trim(),
               email: billingEmail.trim(),
               country: country.trim(),
             },
           }),
-        }
-      );
-
-      const orderId =
-        orderRes.data?.id ??
-        orderRes.data?._id ??
-        orderRes.data?.order?.id ??
-        orderRes.data?.order?._id;
-
-      if (!orderId) {
-        throw new Error("Order created but no order ID was returned.");
+        });
+        orderId = String(orderRes.data?.id ?? orderRes.data?._id ?? "");
+        if (!orderId) throw new Error("Order created but no order ID was returned.");
+        createdOrder.current = { signature, orderId };
       }
 
-      // 2. Create hosted Stripe Checkout Session
-      const payRes = await apiRequest<{ url?: string; checkoutUrl?: string; sessionUrl?: string }>(
-        "/payments/checkout",
-        {
-          method: "POST",
-          body: JSON.stringify({ orderId }),
-        }
-      );
-
-      const url = payRes.data?.url ?? payRes.data?.checkoutUrl ?? payRes.data?.sessionUrl;
-      if (!url) {
-        throw new Error("Stripe Checkout URL was not returned by the server.");
-      }
-
-      window.location.href = url;
+      // 2. Hosted Stripe Checkout (the backend reuses an open session for this order).
+      const url = await startStripeCheckout({ orderId, productIds, fromCart: !directProduct });
+      window.location.assign(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to start Stripe checkout.");
       setSubmitting(false);
@@ -176,7 +215,17 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
               />
             </div>
 
-            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+            {unavailable.length > 0 && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>Some items are no longer available. Remove them to continue.</span>
+              </div>
+            )}
+
+            <Button type="submit" size="lg" className="w-full" disabled={submitting || blocked}>
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -185,7 +234,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
               ) : (
                 <>
                   <CreditCard className="h-4 w-4" />
-                  Pay {formatMoney(subtotal)} with Stripe
+                  {pricesChecked ? `Pay ${formatMoney(total)} with Stripe` : "Checking prices…"}
                 </>
               )}
             </Button>
@@ -210,11 +259,21 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
               <li key={item.slug} className="flex items-center justify-between gap-3 py-3 first:pt-0">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{item.title}</p>
-                  <p className="text-xs text-muted-foreground">Qty {item.quantity}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Qty {item.quantity}
+                    {unavailable.includes(item.slug) && (
+                      <span className="ml-1 font-medium text-destructive">· No longer available</span>
+                    )}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold">
-                    {formatMoney(item.price * item.quantity)}
+                  <span className="text-right">
+                    {item.originalPrice !== undefined && item.originalPrice > item.price && (
+                      <span className="mr-1.5 text-xs text-muted-foreground line-through">
+                        {formatMoney(item.originalPrice * item.quantity)}
+                      </span>
+                    )}
+                    <span className="text-sm font-semibold">{formatMoney(item.price * item.quantity)}</span>
                   </span>
                   {!directProduct && (
                     <button
@@ -231,10 +290,25 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
             ))}
           </ul>
 
-          <div className="flex items-center justify-between border-t border-border pt-4">
-            <span className="text-sm font-medium text-muted-foreground">Total</span>
-            <span className="font-display text-2xl font-bold">{formatMoney(subtotal)}</span>
-          </div>
+          <dl className="space-y-2 border-t border-border pt-4 text-sm">
+            <div className="flex items-center justify-between">
+              <dt className="text-muted-foreground">Subtotal</dt>
+              <dd className="font-medium">{formatMoney(subtotal)}</dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-muted-foreground">Discount</dt>
+              <dd className={discount > 0 ? "font-medium text-[hsl(var(--mint-strong))] dark:text-mint" : "font-medium"}>
+                {discount > 0 ? `−${formatMoney(discount)}` : formatMoney(0)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between border-t border-border pt-3">
+              <dt className="font-medium text-muted-foreground">Total</dt>
+              <dd className="font-display text-2xl font-bold">{formatMoney(total)}</dd>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Final amount is confirmed by the server before payment.
+            </p>
+          </dl>
         </CardContent>
       </Card>
     </div>

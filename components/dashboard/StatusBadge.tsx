@@ -29,6 +29,8 @@ const STATUS_VARIANTS: Record<string, BadgeProps["variant"]> = {
   REVOKED: "destructive",
   LIMIT_REACHED: "secondary",
   PARTIALLY_REFUNDED: "violet",
+  REQUIRES_PAYMENT: "violet",
+  EXPIRED: "secondary",
 };
 
 export function StatusBadge({ status }: { status?: string | null }) {
