@@ -16,7 +16,7 @@ export function ComingSoon({
 }) {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col items-center px-4 py-20 text-center sm:px-6 sm:py-28">
-      <LogoMark className="h-14 w-14" />
+      <LogoMark className="h-[4.5rem] w-[4.5rem]" />
       <span className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-4 py-1.5 text-xs font-semibold text-primary">
         <Clock3 className="h-3.5 w-3.5" />
         Scheduled for {phase}

@@ -26,7 +26,7 @@ export function LogoMark({ className }: LogoMarkProps) {
       alt="PixelMart"
       width={540}
       height={540}
-      className={cn("h-9 w-9 object-contain", className)}
+      className={cn("h-11 w-11 object-contain", className)}
     />
   );
 }
@@ -56,7 +56,7 @@ function LockupImage({ variant, priority }: { variant: "light" | "dark"; priorit
       {...LOCKUP}
       priority={priority}
       className={cn(
-        "h-8 w-auto object-contain sm:h-9",
+        "h-10 w-auto object-contain sm:h-11",
         variant === "light" ? "dark:hidden" : "hidden dark:block"
       )}
     />
@@ -72,7 +72,7 @@ export function Logo({
   priority = false,
 }: LogoProps) {
   const content = markOnly ? (
-    <LogoMark className={cn("h-9 w-9 transition-transform duration-300", markClassName)} />
+    <LogoMark className={cn("h-11 w-11 transition-transform duration-300", markClassName)} />
   ) : tone === "auto" ? (
     <span className="inline-flex items-center">
       <LockupImage variant="light" priority={priority} />
@@ -84,7 +84,7 @@ export function Logo({
       alt="PixelMart"
       {...LOCKUP}
       priority={priority}
-      className="h-8 w-auto object-contain sm:h-9"
+      className="h-10 w-auto object-contain sm:h-11"
     />
   );
 

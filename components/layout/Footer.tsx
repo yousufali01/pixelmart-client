@@ -36,7 +36,7 @@ export function Footer() {
         <div className="grid grid-cols-2 gap-10 md:grid-cols-2 lg:grid-cols-4">
           {/* Brand */}
           <div className="col-span-2 lg:col-span-1">
-            <Logo href={null} tone="dark" className="[&_img]:h-10" />
+            <Logo href={null} tone="dark" className="[&_img]:h-12" />
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">
               Curated multi-vendor digital marketplace for UI kits, templates,
               code assets, and creative resources.
