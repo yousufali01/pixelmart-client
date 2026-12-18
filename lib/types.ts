@@ -73,13 +73,14 @@ export interface Review {
   verified: boolean;
 }
 
-export interface Testimonial {
-  name: string;
-  role: string;
+/** Public published review returned by GET /api/v1/reviews/recent. */
+export interface RecentReview {
+  id: string;
   rating: number;
-  quote: string;
-  initials: string;
-  tone: "violet" | "navy" | "mint";
+  comment: string;
+  createdAt: string | null;
+  buyer: { name: string; image: string | null } | null;
+  product: { title: string; thumbnailUrl: string } | null;
 }
 
 export type SortKey =

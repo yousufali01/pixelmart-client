@@ -1,4 +1,4 @@
-import type { Category, Creator, Product, Review, Testimonial } from "@/lib/types";
+import type { Category, Creator, Product, Review } from "@/lib/types";
 
 export const SITE = {
   name: "PixelMart",
@@ -563,63 +563,6 @@ const REVIEWS: Review[] = [
 export const MOCK_PRODUCTS = PRODUCTS;
 export const MOCK_CREATORS = CREATORS;
 export const MOCK_REVIEWS = REVIEWS;
-
-export const TESTIMONIALS: Testimonial[] = [
-  {
-    name: "Sadia Rahman",
-    role: "Product Designer, Finly",
-    rating: 5,
-    quote:
-      "Nova UI Kit paid for itself on day one. The component naming is so clean our whole team adopted it without a single meeting.",
-    initials: "SR",
-    tone: "violet",
-  },
-  {
-    name: "Marcus Chen",
-    role: "Founder, Launchpad",
-    rating: 5,
-    quote:
-      "SaaS Next Starter is exactly the architecture I'd build myself — except it was already done, documented, and battle-tested.",
-    initials: "MC",
-    tone: "navy",
-  },
-  {
-    name: "Elena Petrova",
-    role: "Frontend Engineer",
-    rating: 5,
-    quote:
-      "Bought a 3D pack for a launch page. Files organized beautifully, signed download link just worked. This is how digital products should feel.",
-    initials: "EP",
-    tone: "mint",
-  },
-  {
-    name: "Tom Whitfield",
-    role: "CTO, Northwind",
-    rating: 5,
-    quote:
-      "Dash Pro is the first admin template where I didn't rip out half the code. Tailwind + shadcn/ui made customization genuinely pleasant.",
-    initials: "TW",
-    tone: "violet",
-  },
-  {
-    name: "Aisha Karim",
-    role: "Indie Hacker",
-    rating: 5,
-    quote:
-      "The admin review process shows — everything I've bought feels polished and complete. No broken files, no missing layers.",
-    initials: "AK",
-    tone: "navy",
-  },
-  {
-    name: "Diego Alvarez",
-    role: "Design Lead, Orbit",
-    rating: 5,
-    quote:
-      "Creator support is top-notch. Asked a question before buying and got a detailed answer within hours.",
-    initials: "DA",
-    tone: "mint",
-  },
-];
 
 export const WHY_PIXELMART = [
   {
