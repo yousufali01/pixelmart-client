@@ -1,278 +1,292 @@
 import "server-only";
 
-import { MOCK_PRODUCTS, MOCK_REVIEWS } from "@/lib/data";
-import type {
-  Product,
-  ProductPage,
-  ProductQuery,
-  Review,
-  SortKey,
+import { CATEGORIES } from "@/lib/data";
+import {
+  API_SORT_KEYS,
+  type ApiCategory,
+  type ApiEnvelope,
+  type ApiPublicProduct,
+  type ApiResult,
+  type ApiSortKey,
+  type Product,
+  type ProductPage,
+  type ProductQuery,
+  type ProductReview,
 } from "@/lib/types";
 
 /**
- * Data access layer.
- * Uses NEXT_PUBLIC_API_URL (pixelmart-server) when configured, otherwise falls
- * back to local fixtures so the public site works before the API is live.
+ * Public data access layer (server components only).
+ * Talks to pixelmart-server `/api/v1/*`. Failed requests are surfaced to the
+ * caller (error result, empty list or thrown error) — never replaced with
+ * local fixture data.
  */
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
-const TIMEOUT_MS = 6000;
-const PAGE_SIZE = 6;
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "https://pixelmartserver-three.vercel.app"
+).replace(/\/+$/, "");
+const TIMEOUT_MS = 8000;
+const REVALIDATE_SECONDS = 60;
 
-interface ApiEnvelope<T> {
-  success?: boolean;
-  data?: T;
-  meta?: {
-    page?: number;
-    limit?: number;
-    total?: number;
-    totalPages?: number;
-  };
+export const EXPLORE_PAGE_SIZE = 12;
+/** Backend pagination caps `limit` at 50. */
+const MAX_LIMIT = 50;
+
+export class ApiRequestError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+  }
 }
 
-async function apiGetEnvelope<T>(path: string): Promise<ApiEnvelope<T> | null> {
-  if (!API_URL) return null;
+async function apiFetch<T>(path: string): Promise<ApiEnvelope<T>> {
+  let res: Response;
   try {
-    const res = await fetch(`${API_URL}/api/v1${path}`, {
-      next: { revalidate: 60 },
+    res = await fetch(`${API_URL}/api/v1${path}`, {
+      headers: { Accept: "application/json" },
+      next: { revalidate: REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as ApiEnvelope<T>;
-    if (json && json.success === false) return null;
-    return json;
-  } catch {
-    return null;
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new ApiRequestError(
+      timedOut ? "The PixelMart API took too long to respond." : "Unable to reach the PixelMart API.",
+      0
+    );
   }
+
+  let json: Partial<ApiEnvelope<T>> | null = null;
+  try {
+    json = (await res.json()) as Partial<ApiEnvelope<T>>;
+  } catch {
+    json = null;
+  }
+
+  if (!res.ok || !json || json.success === false) {
+    throw new ApiRequestError(
+      json?.message || `PixelMart API request failed (${res.status}).`,
+      res.status
+    );
+  }
+
+  return json as ApiEnvelope<T>;
 }
 
-async function apiGet<T>(path: string, fallback: T): Promise<T> {
-  const envelope = await apiGetEnvelope<T>(path);
-  if (!envelope || envelope.data === undefined) return fallback;
-  return envelope.data;
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "Unexpected error while contacting the PixelMart API.";
 }
 
-function normalizeProduct(raw: Record<string, unknown>): Product {
-  const categoryRaw = raw.category;
-  const category =
-    typeof categoryRaw === "string"
-      ? categoryRaw
-      : (categoryRaw as { slug?: string } | null)?.slug || "ui-kits";
+/* ------------------------------------------------------------- mapping */
 
-  const creatorRaw = raw.creator ?? raw.seller ?? raw.sellerId;
-  const creatorObj =
-    creatorRaw && typeof creatorRaw === "object"
-      ? (creatorRaw as {
-          shopName?: string;
-          name?: string;
-          username?: string;
-          sellerProfile?: { shopName?: string };
-        })
-      : null;
-  const creator =
-    typeof creatorRaw === "string"
-      ? creatorRaw
-      : creatorObj?.shopName ||
-        creatorObj?.sellerProfile?.shopName ||
-        creatorObj?.name ||
-        creatorObj?.username ||
-        "PixelMart Creator";
-
-  const ratingObj =
-    raw.rating && typeof raw.rating === "object"
-      ? (raw.rating as { avg?: number; count?: number })
-      : null;
-  const statsObj =
-    raw.stats && typeof raw.stats === "object"
-      ? (raw.stats as { salesCount?: number })
-      : null;
-  const fileSummaryObj =
-    raw.fileSummary && typeof raw.fileSummary === "object"
-      ? (raw.fileSummary as { totalSizeBytes?: number })
-      : null;
-
+/** Maps a backend public product onto the UI `Product` shape. */
+export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
   const basePrice = Number(raw.price ?? 0);
   const hasSale = raw.salePrice != null && Number(raw.salePrice) < basePrice;
-
-  const sizeBytes = fileSummaryObj?.totalSizeBytes ?? 0;
-  const fileSize =
-    typeof raw.fileSize === "string" && raw.fileSize
-      ? raw.fileSize
-      : sizeBytes > 0
-        ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-        : "Digital Archive";
+  const description = typeof raw.description === "string" ? raw.description : "";
+  const paragraphs = description
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const sizeBytes = raw.fileSummary?.totalSizeBytes ?? 0;
+  const formats = [
+    ...new Set(
+      (raw.files ?? [])
+        .map((f) => f.fileName?.split(".").pop()?.toUpperCase())
+        .filter((ext): ext is string => Boolean(ext))
+    ),
+  ];
 
   return {
-    id: raw._id || raw.id ? String(raw._id || raw.id) : undefined,
-    slug: String(raw.slug || raw._id || raw.id || ""),
+    id: raw.id ? String(raw.id) : undefined,
+    slug: String(raw.slug ?? ""),
     title: String(raw.title || "Untitled Product"),
-    subtitle: String(
-      raw.subtitle ||
-        raw.shortDescription ||
-        (typeof raw.description === "string" ? raw.description.slice(0, 90) : "")
-    ),
-    description: Array.isArray(raw.description)
-      ? raw.description.map(String)
-      : raw.description
-        ? [String(raw.description)]
-        : [],
-    category: category as Product["category"],
+    subtitle: description.slice(0, 90),
+    description: paragraphs,
+    category: String(raw.category || ""),
     price: hasSale ? Number(raw.salePrice) : basePrice,
-    originalPrice: hasSale
-      ? basePrice
-      : raw.originalPrice != null
-        ? Number(raw.originalPrice)
-        : undefined,
-    rating: ratingObj ? Number(ratingObj.avg ?? 5) : Number(raw.rating ?? 5),
-    reviews: ratingObj ? Number(ratingObj.count ?? 0) : Number(raw.reviews ?? 0),
-    sales: statsObj ? Number(statsObj.salesCount ?? 0) : Number(raw.sales ?? raw.salesCount ?? 0),
+    originalPrice: hasSale ? basePrice : undefined,
+    rating: Number(raw.rating?.avg ?? 0),
+    reviews: Number(raw.rating?.count ?? 0),
+    sales: Number(raw.stats?.salesCount ?? 0),
     version: String(raw.version || "1.0.0"),
-    updatedAt: String(raw.updatedAt || new Date().toISOString()).slice(0, 10),
-    fileSize,
-    formats: Array.isArray(raw.formats) ? raw.formats.map(String) : ["ZIP"],
-    license: raw.license === "Commercial" ? "Commercial" : "Personal",
-    creator,
+    updatedAt: String(raw.updatedAt || raw.createdAt || "").slice(0, 10),
+    fileSize: sizeBytes > 0 ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB` : "Digital download",
+    formats: formats.length > 0 ? formats : ["ZIP"],
+    license: "Personal",
+    creator: raw.seller?.shopName || raw.seller?.name || "PixelMart Creator",
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
-    featured: Boolean(raw.featured ?? raw.isFeatured),
-    trending: Boolean(raw.trending ?? raw.isTrending),
-    includes: Array.isArray(raw.includes) ? raw.includes.map(String) : [],
+    featured: Boolean(raw.isFeatured),
+    trending: Boolean(raw.isTrending),
+    includes: [],
   };
 }
 
-/* ------------------------------------------------------------------ local */
-
-function localFilter(query: ProductQuery): Product[] {
-  let items = [...MOCK_PRODUCTS];
-  const q = query.q?.trim().toLowerCase();
-
-  if (q) {
-    items = items.filter((p) =>
-      [p.title, p.subtitle, p.creator, p.tags.join(" ")]
-        .join(" ")
-        .toLowerCase()
-        .includes(q)
-    );
-  }
-  if (query.category && query.category !== "all") {
-    items = items.filter((p) => p.category === query.category);
-  }
-  if (typeof query.min === "number") items = items.filter((p) => p.price >= query.min!);
-  if (typeof query.max === "number") items = items.filter((p) => p.price <= query.max!);
-  if (typeof query.rating === "number") items = items.filter((p) => p.rating >= query.rating!);
-
-  const sort: SortKey = query.sort ?? "featured";
-  items.sort((a, b) => {
-    switch (sort) {
-      case "price-asc":
-        return a.price - b.price;
-      case "price-desc":
-        return b.price - a.price;
-      case "rating":
-        return b.rating - a.rating || b.reviews - a.reviews;
-      case "popular":
-        return b.sales - a.sales;
-      case "newest":
-        return b.updatedAt.localeCompare(a.updatedAt);
-      case "featured":
-      default:
-        return Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.sales - a.sales;
-    }
-  });
-  return items;
-}
-
-/* ------------------------------------------------------------------ public */
-
-export async function getProducts(query: ProductQuery = {}): Promise<ProductPage> {
+/** Builds the query string for GET /products, dropping anything the API rejects. */
+export function productSearchParams(query: ProductQuery): URLSearchParams {
   const params = new URLSearchParams();
   if (query.q) params.set("q", query.q);
   if (query.category && query.category !== "all") params.set("category", query.category);
-  if (query.sort) params.set("sort", query.sort);
+  if (query.sort && (API_SORT_KEYS as readonly string[]).includes(query.sort)) {
+    params.set("sort", query.sort as ApiSortKey);
+  }
   if (query.min != null) params.set("min", String(query.min));
   if (query.max != null) params.set("max", String(query.max));
-  if (query.rating != null) params.set("rating", String(query.rating));
-  if (query.page) params.set("page", String(query.page));
+  if (query.minRating != null) params.set("minRating", String(query.minRating));
+  if (query.page && query.page > 1) params.set("page", String(query.page));
+  if (query.limit) params.set("limit", String(Math.min(query.limit, MAX_LIMIT)));
+  return params;
+}
 
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products?${params.toString()}`);
-  if (envelope && Array.isArray(envelope.data)) {
-    const items = envelope.data.map(normalizeProduct);
+/* ------------------------------------------------------------- products */
+
+export async function getProducts(query: ProductQuery = {}): Promise<ApiResult<ProductPage>> {
+  const limit = query.limit ?? EXPLORE_PAGE_SIZE;
+  const params = productSearchParams({ ...query, limit });
+  try {
+    const envelope = await apiFetch<ApiPublicProduct[]>(`/products?${params.toString()}`);
+    const items = Array.isArray(envelope.data) ? envelope.data.map(normalizeProduct) : [];
+    const pageSize = envelope.meta?.limit ?? limit;
+    const total = envelope.meta?.total ?? items.length;
     return {
-      items,
-      total: envelope.meta?.total ?? items.length,
-      page: envelope.meta?.page ?? Math.max(1, query.page ?? 1),
-      pageSize: envelope.meta?.limit ?? PAGE_SIZE,
+      ok: true,
+      data: {
+        items,
+        total,
+        page: envelope.meta?.page ?? Math.max(1, query.page ?? 1),
+        pageSize,
+        totalPages: envelope.meta?.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
+      },
     };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
   }
-
-  const all = localFilter(query);
-  const page = Math.max(1, query.page ?? 1);
-  const start = (page - 1) * PAGE_SIZE;
-  return {
-    items: all.slice(start, start + PAGE_SIZE),
-    total: all.length,
-    page,
-    pageSize: PAGE_SIZE,
-  };
 }
 
+/**
+ * Approved product by slug. Returns `null` when the API answers 404;
+ * any other failure is thrown so the route's error boundary can render.
+ */
 export async function getProduct(slug: string): Promise<Product | null> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>>(`/products/${encodeURIComponent(slug)}`);
-  if (envelope && envelope.data && typeof envelope.data === "object") {
-    return normalizeProduct(envelope.data);
+  try {
+    const envelope = await apiFetch<ApiPublicProduct>(`/products/${encodeURIComponent(slug)}`);
+    return envelope.data ? normalizeProduct(envelope.data) : null;
+  } catch (err) {
+    if (err instanceof ApiRequestError && err.status === 404) return null;
+    throw err;
   }
-  return MOCK_PRODUCTS.find((p) => p.slug === slug) ?? null;
 }
 
-export async function getAllProducts(): Promise<Product[]> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>("/products");
-  if (envelope && Array.isArray(envelope.data)) {
-    return envelope.data.map(normalizeProduct);
+/** One page (max 50) of approved products. Empty on failure. */
+export async function getAllProducts(limit = MAX_LIMIT): Promise<Product[]> {
+  const result = await getProducts({ limit, sort: "newest" });
+  if (!result.ok) {
+    console.error("[api] getAllProducts failed:", result.error);
+    return [];
   }
-  return MOCK_PRODUCTS;
+  return result.data.items;
 }
 
-export async function getFeatured(limit = 4): Promise<Product[]> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products/featured?limit=${limit}`);
-  if (envelope && Array.isArray(envelope.data) && envelope.data.length > 0) {
-    return envelope.data.map(normalizeProduct).slice(0, limit);
+async function getProductList(path: string, label: string): Promise<Product[]> {
+  try {
+    const envelope = await apiFetch<ApiPublicProduct[]>(path);
+    return Array.isArray(envelope.data) ? envelope.data.map(normalizeProduct) : [];
+  } catch (err) {
+    console.error(`[api] ${label} failed:`, errorMessage(err));
+    return [];
   }
-  return MOCK_PRODUCTS.filter((p) => p.featured).slice(0, limit);
 }
 
-export async function getTrending(limit = 6): Promise<Product[]> {
-  const envelope = await apiGetEnvelope<Record<string, unknown>[]>(`/products/trending?limit=${limit}`);
-  if (envelope && Array.isArray(envelope.data) && envelope.data.length > 0) {
-    return envelope.data.map(normalizeProduct).slice(0, limit);
+/** Featured approved products. Empty on failure (the section renders its empty state). */
+export function getFeatured(limit = 4): Promise<Product[]> {
+  return getProductList(`/products/featured?limit=${limit}`, "getFeatured");
+}
+
+/** Trending approved products. Empty on failure (the section renders its empty state). */
+export function getTrending(limit = 6): Promise<Product[]> {
+  return getProductList(`/products/trending?limit=${limit}`, "getTrending");
+}
+
+/** Other approved products in the same category. Empty on failure. */
+export async function getRelatedProducts(product: Product, limit = 3): Promise<Product[]> {
+  if (!product.category) return [];
+  const result = await getProducts({
+    category: product.category,
+    sort: "popular",
+    limit: limit + 1,
+  });
+  if (!result.ok) {
+    console.error("[api] getRelatedProducts failed:", result.error);
+    return [];
   }
-  return [...MOCK_PRODUCTS].sort((a, b) => b.sales - a.sales).slice(0, limit);
+  return result.data.items.filter((p) => p.slug !== product.slug).slice(0, limit);
 }
 
-export async function getRelated(slug: string, limit = 3): Promise<Product[]> {
-  const product = await getProduct(slug);
-  if (!product) return [];
-  const all = await getAllProducts();
-  return all
-    .filter((p) => p.slug !== slug && p.category === product.category)
-    .slice(0, limit);
+/* -------------------------------------------------------------- reviews */
+
+export interface ProductReviewPage {
+  items: ProductReview[];
+  total: number;
 }
 
-export async function getProductReviews(slug: string): Promise<Review[]> {
-  return apiGet<Review[]>(`/products/${slug}/reviews`, MOCK_REVIEWS.slice(0, 4));
+/** Published reviews for a product, fetched by its MongoDB id. */
+export async function getProductReviews(
+  productId: string | undefined,
+  limit = MAX_LIMIT
+): Promise<ApiResult<ProductReviewPage>> {
+  if (!productId) {
+    return { ok: false, error: "This product has no reference ID, so reviews cannot be loaded." };
+  }
+  try {
+    const envelope = await apiFetch<ProductReview[]>(
+      `/products/${encodeURIComponent(productId)}/reviews?limit=${Math.min(limit, MAX_LIMIT)}`
+    );
+    const items = Array.isArray(envelope.data) ? envelope.data : [];
+    return { ok: true, data: { items, total: envelope.meta?.total ?? items.length } };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
 }
 
-/** Simple keyword matching used by the AI Asset Finder until /api/ai/recommend ships. */
-export async function recommendAssets(prompt: string, limit = 3): Promise<Product[]> {
-  const terms = prompt.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
-  const scored = MOCK_PRODUCTS.map((p) => {
-    const haystack = [p.title, p.subtitle, p.category, p.tags.join(" "), p.description.join(" ")]
-      .join(" ")
-      .toLowerCase();
-    const score = terms.reduce((acc, t) => acc + (haystack.includes(t) ? 1 : 0), 0);
-    return { p, score };
-  })
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score);
+/* ----------------------------------------------------------- categories */
 
-  const hits = scored.slice(0, limit).map(({ p }) => p);
-  return hits.length > 0 ? hits : (await getFeatured(limit)) as Product[];
+export async function getCategories(): Promise<ApiResult<ApiCategory[]>> {
+  try {
+    const envelope = await apiFetch<ApiCategory[]>("/categories");
+    return { ok: true, data: Array.isArray(envelope.data) ? envelope.data : [] };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+}
+
+export interface CategoryCard {
+  slug: string;
+  name: string;
+  description: string;
+  /** CategoryIcon key: built-in icon for known slugs, generic otherwise. */
+  icon: string;
+  /** Approved products in this category (maintained by the backend). */
+  productCount: number;
+}
+
+/**
+ * Live categories for display. Names, descriptions and counts come from the API;
+ * only the icon key is taken from the built-in list when the slug is known.
+ */
+export async function getCategoryCards(): Promise<ApiResult<CategoryCard[]>> {
+  const result = await getCategories();
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    data: result.data.map((c) => {
+      const builtIn = CATEGORIES.find((known) => known.id === c.slug);
+      return {
+        slug: c.slug,
+        name: c.name,
+        description: c.description || builtIn?.description || "",
+        icon: builtIn?.icon ?? "sparkles",
+        productCount: Number(c.productCount ?? 0),
+      };
+    }),
+  };
 }

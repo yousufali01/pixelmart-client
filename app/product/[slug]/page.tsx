@@ -10,18 +10,12 @@ import { PurchaseCard } from "@/components/product/PurchaseCard";
 import { ReviewSection } from "@/components/product/ReviewSection";
 import { RatingStars } from "@/components/product/RatingStars";
 import { Badge } from "@/components/ui/badge";
-import { getAllProducts, getProduct } from "@/lib/api";
-import { MOCK_PRODUCTS } from "@/lib/data";
+import { getProduct, getRelatedProducts } from "@/lib/api";
 import { formatCompact } from "@/lib/format";
 
-// Static mode: unknown slugs get a true 404 before rendering (generateStaticParams below).
-// NOTE for API mode (Phase 5): when NEXT_PUBLIC_API_URL serves products on demand,
-// change this to `true` so new slugs render dynamically instead of 404ing.
+// Products are rendered on demand from the live API (cached per slug via fetch revalidation).
+// Unknown slugs return 404; other API failures surface through app/error.tsx.
 export const dynamicParams = true;
-
-export function generateStaticParams() {
-  return MOCK_PRODUCTS.map((product) => ({ slug: product.slug }));
-}
 
 export async function generateMetadata({
   params,
@@ -49,9 +43,7 @@ export default async function ProductPage({
   if (!product) notFound();
 
   const creator = findCreator(product.creator);
-  const related = (await getAllProducts()).filter(
-    (p) => p.slug !== product.slug && p.category === product.category
-  );
+  const related = await getRelatedProducts(product, 3);
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
@@ -122,8 +114,7 @@ export default async function ProductPage({
 
             <div className="mt-12">
               <ReviewSection
-                productId={product.id || product.slug}
-                slug={product.slug}
+                productId={product.id}
                 rating={product.rating}
                 reviewCount={product.reviews}
               />

@@ -14,7 +14,11 @@ export function findCreator(username: string): Creator | undefined {
 }
 
 export function categoryName(id: Product["category"]): string {
-  return CATEGORIES.find((c) => c.id === id)?.name ?? "Digital Product";
+  const known = CATEGORIES.find((c) => c.id === id)?.name;
+  if (known) return known;
+  if (!id) return "Digital Product";
+  // Backend categories outside the built-in list: humanize the slug.
+  return id.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 interface ProductCardProps {

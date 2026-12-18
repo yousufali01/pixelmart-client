@@ -5,7 +5,6 @@ import { motion, AnimatePresence } from "framer-motion";
 
 import { ProductArt } from "@/components/product/ProductArt";
 import { cn } from "@/lib/utils";
-import type { CategoryId } from "@/lib/types";
 
 const SHOTS: { label: string; gradient: string }[] = [
   { label: "Hero", gradient: "" },
@@ -23,7 +22,7 @@ const SHOTS: { label: string; gradient: string }[] = [
   },
 ];
 
-export function ProductGallery({ category, title }: { category: CategoryId; title: string }) {
+export function ProductGallery({ category, title }: { category: string; title: string }) {
   const [active, setActive] = React.useState(0);
   const shot = SHOTS[active];
 

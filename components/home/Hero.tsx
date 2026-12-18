@@ -17,7 +17,7 @@ import { HERO_CHIPS } from "@/lib/data";
 import { formatPrice } from "@/lib/format";
 import type { Product } from "@/lib/types";
 
-export function Hero({ spotlight }: { spotlight: Product }) {
+export function Hero({ spotlight }: { spotlight?: Product }) {
   const reduce = useReducedMotion();
   const float = (delay: number) =>
     reduce
@@ -45,7 +45,7 @@ export function Hero({ spotlight }: { spotlight: Product }) {
         };
 
   const hasDiscount =
-    spotlight.originalPrice != null &&
+    spotlight?.originalPrice != null &&
     spotlight.originalPrice > spotlight.price;
 
   return (
@@ -156,7 +156,8 @@ export function Hero({ spotlight }: { spotlight: Product }) {
             ))}
           </div>
 
-          {/* Spotlight-derived stats */}
+          {/* Spotlight-derived stats (only when a live product is available) */}
+          {spotlight && (
           <dl className="mt-9 flex flex-wrap gap-x-10 gap-y-5">
             <div>
               <dt className="order-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -183,9 +184,11 @@ export function Hero({ spotlight }: { spotlight: Product }) {
               </dd>
             </div>
           </dl>
+          )}
         </div>
 
-        {/* Product showcase */}
+        {/* Product showcase (only when a live product is available) */}
+        {spotlight && (
         <div className="relative mx-auto w-full max-w-md pb-6 sm:max-w-lg lg:block">
           <motion.div
             {...(reduce
@@ -292,6 +295,7 @@ export function Hero({ spotlight }: { spotlight: Product }) {
             </span>
           </motion.div>
         </div>
+        )}
       </div>
     </section>
   );

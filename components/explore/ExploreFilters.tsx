@@ -1,23 +1,12 @@
 import Link from "next/link";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 
-import { CATEGORIES } from "@/lib/data";
+import { exploreHref as hrefWith, type ExploreQuery as Query } from "@/lib/explore-query";
 import { cn } from "@/lib/utils";
-import type { CategoryId, ProductQuery } from "@/lib/types";
 
-type Query = Pick<ProductQuery, "q" | "category" | "sort" | "min" | "max" | "rating" | "page">;
-
-function hrefWith(query: Query, patch: Partial<Query>): string {
-  const merged = { ...query, ...patch };
-  const params = new URLSearchParams();
-  if (merged.q) params.set("q", merged.q);
-  if (merged.category && merged.category !== "all") params.set("category", merged.category);
-  if (merged.sort && merged.sort !== "featured") params.set("sort", merged.sort);
-  if (merged.min != null) params.set("min", String(merged.min));
-  if (merged.max != null) params.set("max", String(merged.max));
-  if (merged.rating) params.set("rating", String(merged.rating));
-  if (merged.page && merged.page > 1) params.set("page", String(merged.page));
-  return `/explore${params.size ? `?${params}` : ""}`;
+export interface CategoryChip {
+  slug: string;
+  name: string;
 }
 
 /* --------------------------------------------------------------- search bar */
@@ -28,8 +17,11 @@ export function SearchBar({ query }: { query: Query }) {
       {query.category && query.category !== "all" && (
         <input type="hidden" name="category" value={query.category} />
       )}
-      {query.sort && query.sort !== "featured" && (
-        <input type="hidden" name="sort" value={query.sort} />
+      {query.sort !== "relevance" && <input type="hidden" name="sort" value={query.sort} />}
+      {query.min != null && <input type="hidden" name="min" value={query.min} />}
+      {query.max != null && <input type="hidden" name="max" value={query.max} />}
+      {query.minRating != null && (
+        <input type="hidden" name="minRating" value={query.minRating} />
       )}
       <Search
         className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -49,7 +41,13 @@ export function SearchBar({ query }: { query: Query }) {
 
 /* ----------------------------------------------------------- category chips */
 
-export function CategoryChips({ query }: { query: Query }) {
+export function CategoryChips({
+  query,
+  categories,
+}: {
+  query: Query;
+  categories: CategoryChip[];
+}) {
   const active = query.category ?? "all";
 
   return (
@@ -65,13 +63,13 @@ export function CategoryChips({ query }: { query: Query }) {
       >
         All products
       </Link>
-      {CATEGORIES.map((category) => (
+      {categories.map((category) => (
         <Link
-          key={category.id}
-          href={hrefWith(query, { category: category.id as CategoryId, page: 1 })}
+          key={category.slug}
+          href={hrefWith(query, { category: category.slug, page: 1 })}
           className={cn(
             "shrink-0 rounded-full border px-4 py-1.5 text-sm font-medium transition-all",
-            active === category.id
+            active === category.slug
               ? "border-primary bg-primary text-primary-foreground shadow-[0_8px_20px_-10px_hsl(var(--primary)/0.8)]"
               : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-primary"
           )}
@@ -87,7 +85,7 @@ export function CategoryChips({ query }: { query: Query }) {
 
 export function FilterPanel({ query, total }: { query: Query; total: number }) {
   const hasFilters =
-    (query.min != null || query.max != null || query.rating != null) || false;
+    query.min != null || query.max != null || query.minRating != null;
 
   return (
     <div className="space-y-6">
@@ -98,7 +96,7 @@ export function FilterPanel({ query, total }: { query: Query; total: number }) {
         </h3>
         {hasFilters && (
           <Link
-            href={hrefWith(query, { min: undefined, max: undefined, rating: undefined, page: 1 })}
+            href={hrefWith(query, { min: undefined, max: undefined, minRating: undefined, page: 1 })}
             className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary"
           >
             <X className="h-3 w-3" />
@@ -113,10 +111,10 @@ export function FilterPanel({ query, total }: { query: Query; total: number }) {
         {query.category && query.category !== "all" && (
           <input type="hidden" name="category" value={query.category} />
         )}
-        {query.sort && query.sort !== "featured" && (
-          <input type="hidden" name="sort" value={query.sort} />
+        {query.sort !== "relevance" && <input type="hidden" name="sort" value={query.sort} />}
+        {query.minRating != null && (
+          <input type="hidden" name="minRating" value={query.minRating} />
         )}
-        {query.rating && <input type="hidden" name="rating" value={query.rating} />}
         <p className="text-sm font-semibold">Price range</p>
         <div className="flex items-center gap-2">
           <input
@@ -153,10 +151,13 @@ export function FilterPanel({ query, total }: { query: Query; total: number }) {
         {[4.5, 4, 3.5].map((rating) => (
           <Link
             key={rating}
-            href={hrefWith(query, { rating: query.rating === rating ? undefined : rating, page: 1 })}
+            href={hrefWith(query, {
+              minRating: query.minRating === rating ? undefined : rating,
+              page: 1,
+            })}
             className={cn(
               "flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors",
-              query.rating === rating
+              query.minRating === rating
                 ? "bg-primary/10 font-medium text-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground"
             )}
@@ -195,7 +196,7 @@ export function Pagination({
         return (
           <Link
             key={pageNum}
-            href={hrefWith(query, { page: pageNum > 1 ? pageNum : undefined })}
+            href={hrefWith(query, { page: pageNum })}
             aria-current={active ? "page" : undefined}
             className={cn(
               "flex h-10 min-w-10 items-center justify-center rounded-xl border px-3 text-sm font-medium transition-all",

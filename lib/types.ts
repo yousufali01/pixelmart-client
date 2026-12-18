@@ -43,7 +43,8 @@ export interface Product {
   title: string;
   subtitle: string;
   description: string[];
-  category: CategoryId;
+  /** Category slug from the backend (may be outside the built-in CategoryId set). */
+  category: CategoryId | (string & {});
   price: number;
   originalPrice?: number;
   rating: number;
@@ -83,22 +84,32 @@ export interface RecentReview {
   product: { title: string; thumbnailUrl: string } | null;
 }
 
-export type SortKey =
-  | "featured"
-  | "popular"
-  | "rating"
-  | "price-asc"
-  | "price-desc"
-  | "newest";
+/** Sort keys accepted by GET /api/v1/products (listProductsQuerySchema). */
+export type ApiSortKey = "newest" | "price-asc" | "price-desc" | "popular" | "rating";
+
+/**
+ * UI sort keys. "relevance" is the default and is never sent to the API
+ * (the backend then orders by text score when searching, otherwise newest).
+ */
+export type SortKey = "relevance" | ApiSortKey;
+
+export const API_SORT_KEYS: readonly ApiSortKey[] = [
+  "newest",
+  "price-asc",
+  "price-desc",
+  "popular",
+  "rating",
+];
 
 export interface ProductQuery {
   q?: string;
-  category?: CategoryId | "all";
+  category?: string;
   sort?: SortKey;
   min?: number;
   max?: number;
-  rating?: number;
+  minRating?: number;
   page?: number;
+  limit?: number;
 }
 
 export interface ProductPage {
@@ -106,4 +117,95 @@ export interface ProductPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
 }
+
+/* ------------------------------------------------------ backend contracts */
+
+/** `meta` returned by paginated backend list endpoints (utils/pagination.js). */
+export interface ApiListMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+/** Standard backend envelope (utils/response.js). */
+export interface ApiEnvelope<T> {
+  success: boolean;
+  data: T;
+  message?: string;
+  meta?: ApiListMeta;
+}
+
+/** Public seller summary attached to public products (productService.publicSellerInfo). */
+export interface ApiPublicSeller {
+  id: string;
+  name: string;
+  image: string | null;
+  shopName: string;
+  shopSlug: string | null;
+  bio: string;
+  logoUrl: string;
+  bannerUrl: string;
+  links: unknown[];
+  website: string;
+}
+
+/** Public product returned by /products, /products/:slug, /featured, /trending. */
+export interface ApiPublicProduct {
+  id: string;
+  sellerId: string;
+  title: string;
+  slug: string;
+  description: string;
+  category: string;
+  tags: string[];
+  price: number;
+  currency: string;
+  salePrice: number | null;
+  thumbnailUrl: string;
+  galleryUrls: string[];
+  previewUrl: string | null;
+  files: { fileName: string; sizeBytes: number; mimeType: string }[];
+  fileSummary: { count: number; totalSizeBytes: number };
+  version: string;
+  changelog: string;
+  status: string;
+  stats: { salesCount: number; viewCount: number; revenue: number };
+  rating: { avg: number; count: number };
+  isFeatured: boolean;
+  isTrending: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  seller?: ApiPublicSeller | null;
+}
+
+/** Published review returned by GET /products/:id/reviews (reviewService.sanitizeReview). */
+export interface ProductReview {
+  id: string;
+  productId: string;
+  buyerId: string;
+  orderId: string;
+  rating: number;
+  title: string;
+  comment: string;
+  reply: { text: string; by: string; at: string } | null;
+  status: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  buyer?: { id: string; name: string; image: string | null };
+}
+
+/** Category document returned by GET /categories. */
+export interface ApiCategory {
+  _id?: string;
+  id?: string;
+  name: string;
+  slug: string;
+  description?: string;
+  productCount?: number;
+}
+
+/** Result of a fetch that may fail: lets pages render a real error state. */
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };

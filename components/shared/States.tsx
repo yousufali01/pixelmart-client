@@ -29,12 +29,15 @@ interface ErrorStateProps {
   title?: string;
   description?: string;
   onRetry?: () => void;
+  /** Server-component friendly alternative to `onRetry` (e.g. a retry link). */
+  action?: React.ReactNode;
 }
 
 export function ErrorState({
   title = "Something went wrong",
   description = "We couldn't load this content. Please try again.",
   onRetry,
+  action,
 }: ErrorStateProps) {
   return (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-destructive/30 bg-destructive/5 px-6 py-16 text-center">
@@ -48,6 +51,7 @@ export function ErrorState({
           Try again
         </Button>
       )}
+      {action && <div className="mt-6">{action}</div>}
     </div>
   );
 }

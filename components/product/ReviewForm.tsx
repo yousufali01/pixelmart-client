@@ -22,6 +22,10 @@ export function ReviewForm({ productId }: { productId?: string }) {
       setError("Product reference missing.");
       return;
     }
+    if (body.trim().length < 10) {
+      setError("Please write at least 10 characters in your review.");
+      return;
+    }
     setState("loading");
     try {
       await apiRequest(`/products/${encodeURIComponent(productId)}/reviews`, {
@@ -45,8 +49,8 @@ export function ReviewForm({ productId }: { productId?: string }) {
         <CheckCircle2 className="h-10 w-10 text-mint" />
         <h3 className="mt-3 font-display text-lg font-semibold">Thanks for your review!</h3>
         <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-          Your review is pending purchase verification. Real submissions arrive with auth in
-          Phase 3 — this demo stored nothing.
+          Your verified-purchase review has been published. It may take a minute to appear in
+          the list above.
         </p>
         <button
           type="button"

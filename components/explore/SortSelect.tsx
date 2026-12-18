@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import type { SortKey } from "@/lib/types";
 
 const OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "featured", label: "Featured" },
+  { value: "relevance", label: "Best match" },
   { value: "popular", label: "Most popular" },
   { value: "rating", label: "Highest rated" },
   { value: "newest", label: "Newest" },
@@ -19,11 +19,14 @@ export function SortSelect({ className }: { className?: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const current = (searchParams.get("sort") as SortKey) ?? "featured";
+  const sortParam = searchParams.get("sort");
+  // Unknown or legacy values (e.g. "featured") fall back to the default order.
+  const current: SortKey =
+    OPTIONS.find((option) => option.value === sortParam)?.value ?? "relevance";
 
   const onChange = (value: string) => {
     const params = new URLSearchParams(searchParams.toString());
-    if (value === "featured") params.delete("sort");
+    if (value === "relevance") params.delete("sort");
     else params.set("sort", value);
     params.delete("page");
     router.push(`${pathname}${params.size ? `?${params}` : ""}`, { scroll: false });

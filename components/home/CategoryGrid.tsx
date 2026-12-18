@@ -5,8 +5,11 @@ import { CategoryIcon } from "@/components/product/CategoryIcon";
 import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
 import { Button } from "@/components/ui/button";
-import { CATEGORIES, MOCK_PRODUCTS } from "@/lib/data";
+import { getCategoryCards, type CategoryCard } from "@/lib/api";
+import { CATEGORIES } from "@/lib/data";
 import { cn } from "@/lib/utils";
+
+const MAX_CARDS = 6;
 
 const ACCENTS = [
   {
@@ -26,13 +29,29 @@ const ACCENTS = [
   },
 ] as const;
 
-export function CategoryGrid() {
+export async function CategoryGrid() {
+  const result = await getCategoryCards();
+  // Live categories (most products first). If the API is unreachable, the built-in
+  // navigation entries (same slugs as the backend) are shown without product counts.
+  const cards: (Omit<CategoryCard, "productCount"> & { productCount: number | null })[] =
+    result.ok && result.data.length > 0
+      ? [...result.data]
+          .sort((a, b) => b.productCount - a.productCount)
+          .slice(0, MAX_CARDS)
+      : CATEGORIES.slice(0, MAX_CARDS).map((c) => ({
+          slug: c.id,
+          name: c.name,
+          description: c.description,
+          icon: c.icon,
+          productCount: null,
+        }));
+
   return (
     <MotionSection className="mx-auto w-full max-w-7xl px-4 sm:px-6">
       <SectionHeading
         eyebrow="Browse by category"
         title="Find your next shortcut"
-        description="Six curated categories, each reviewed for quality before it goes live."
+        description="Curated categories, each reviewed for quality before it goes live."
         action={
           <Button asChild variant="outline" size="sm">
             <Link href="/categories">
@@ -44,19 +63,19 @@ export function CategoryGrid() {
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
-        {CATEGORIES.map((category, i) => {
-          const count = MOCK_PRODUCTS.filter((p) => p.category === category.id).length;
+        {cards.map((category, i) => {
+          const count = category.productCount;
           const accent = ACCENTS[i % ACCENTS.length];
           return (
             <MotionSection
-              key={category.id}
+              key={category.slug}
               as="div"
               delay={i * 0.05}
               y={14}
               className="h-full"
             >
               <Link
-                href={`/explore?category=${category.id}`}
+                href={`/explore?category=${encodeURIComponent(category.slug)}`}
                 className={cn(
                   "group relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:shadow-card-hover sm:p-7",
                   accent.ring
@@ -106,7 +125,7 @@ export function CategoryGrid() {
 
                 <div className="relative mt-5 flex items-center justify-between border-t border-border/60 pt-4">
                   <span className="text-xs font-semibold uppercase tracking-wide text-primary">
-                    {count} {count === 1 ? "product" : "products"}
+                    {count != null ? `${count} ${count === 1 ? "product" : "products"}` : "Browse"}
                   </span>
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
                     Explore

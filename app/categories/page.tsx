@@ -5,8 +5,10 @@ import { ArrowRight } from "lucide-react";
 import { CategoryIcon } from "@/components/product/CategoryIcon";
 import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
+import { EmptyState, ErrorState } from "@/components/shared/States";
 import { Button } from "@/components/ui/button";
-import { CATEGORIES, MOCK_PRODUCTS } from "@/lib/data";
+import { getCategoryCards, getProducts } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Categories",
@@ -14,8 +16,23 @@ export const metadata: Metadata = {
     "Browse every PixelMart category: UI kits, design systems, code templates, Next.js starters, 3D assets, and illustrations.",
 };
 
-export default function CategoriesPage() {
-  const total = MOCK_PRODUCTS.length;
+export default async function CategoriesPage() {
+  // The 50 cheapest approved products: a category's first appearance here is its true
+  // minimum price (categories with no product in this set simply omit the "From" line).
+  const [categoriesResult, cheapest] = await Promise.all([
+    getCategoryCards(),
+    getProducts({ sort: "price-asc", limit: 50 }),
+  ]);
+  const categories = categoriesResult.ok ? categoriesResult.data : [];
+  const fromPrice = new Map<string, number>();
+  if (cheapest.ok) {
+    for (const p of cheapest.data.items) {
+      if (!fromPrice.has(p.category)) fromPrice.set(p.category, p.price);
+    }
+  }
+  const total = cheapest.ok
+    ? cheapest.data.total
+    : categories.reduce((sum, c) => sum + c.productCount, 0);
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 sm:py-16">
@@ -27,20 +44,38 @@ export default function CategoriesPage() {
           Categories
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
-          {total} verified products across {CATEGORIES.length} curated categories — each one
-          reviewed by admins before publishing.
+          {categoriesResult.ok
+            ? `${total} verified products across ${categories.length} curated categories — each one reviewed by admins before publishing.`
+            : "Curated categories — each one reviewed by admins before publishing."}
         </p>
       </header>
 
+      {!categoriesResult.ok ? (
+        <div className="mt-10">
+          <ErrorState
+            title="We couldn't load categories"
+            description={`${categoriesResult.error} Please try again in a moment.`}
+            action={
+              <Button asChild variant="outline">
+                <Link href="/categories">Try again</Link>
+              </Button>
+            }
+          />
+        </div>
+      ) : categories.length === 0 ? (
+        <div className="mt-10">
+          <EmptyState title="No categories yet" description="Categories will appear here once an admin creates them." />
+        </div>
+      ) : (
       <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {CATEGORIES.map((category, i) => {
-          const products = MOCK_PRODUCTS.filter((p) => p.category === category.id);
-          const from = products.length > 0 ? Math.min(...products.map((p) => p.price)) : 0;
+        {categories.map((category, i) => {
+          const count = category.productCount;
+          const from = fromPrice.get(category.slug);
 
           return (
-            <MotionSection key={category.id} as="div" delay={i * 0.05} y={14} className="h-full">
+            <MotionSection key={category.slug} as="div" delay={i * 0.05} y={14} className="h-full">
               <Link
-                href={`/explore?category=${category.id}`}
+                href={`/explore?category=${encodeURIComponent(category.slug)}`}
                 className="group flex h-full flex-col rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-card-hover"
               >
                 <div className="flex items-start justify-between">
@@ -48,7 +83,7 @@ export default function CategoriesPage() {
                     <CategoryIcon name={category.icon} className="h-6 w-6" />
                   </span>
                   <span className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-secondary-foreground">
-                    {products.length} {products.length === 1 ? "product" : "products"}
+                    {count} {count === 1 ? "product" : "products"}
                   </span>
                 </div>
 
@@ -59,7 +94,11 @@ export default function CategoriesPage() {
 
                 <span className="mt-5 flex items-center justify-between border-t border-border/70 pt-4 text-sm">
                   <span className="text-muted-foreground">
-                    From <span className="font-semibold text-foreground">${from}</span>
+                    {from != null && (
+                      <>
+                        From <span className="font-semibold text-foreground">{formatPrice(from)}</span>
+                      </>
+                    )}
                   </span>
                   <span className="flex items-center gap-1 font-semibold text-primary">
                     Browse
@@ -71,6 +110,7 @@ export default function CategoriesPage() {
           );
         })}
       </div>
+      )}
 
       <MotionSection className="mt-16">
         <SectionHeading

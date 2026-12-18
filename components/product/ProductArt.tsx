@@ -27,8 +27,12 @@ const ART: Record<CategoryId, ArtStyle> = {
   illustrations: { gradient: "from-[#8B5CF6] via-[#7057FF] to-[#18B88A]", icon: Sparkles },
 };
 
+function artFor(category: string): ArtStyle | undefined {
+  return ART[category as CategoryId];
+}
+
 interface ProductArtProps {
-  category: CategoryId;
+  category: string;
   label?: string;
   /** "card" = rounded top only (inside card), "block" = fully rounded standalone */
   shape?: "card" | "block";
@@ -43,7 +47,7 @@ export function ProductArt({
   className,
   iconClassName,
 }: ProductArtProps) {
-  const { gradient, icon: Icon } = ART[category] ?? ART["ui-kits"];
+  const { gradient, icon: Icon } = artFor(category) ?? ART["ui-kits"];
 
   return (
     <div
@@ -96,15 +100,16 @@ export function ProductThumb({
   category,
   className,
 }: {
-  category: CategoryId;
+  category: string;
   className?: string;
 }) {
-  const { icon: Icon } = ART[category] ?? ART["ui-kits"];
+  const art = artFor(category);
+  const { icon: Icon } = art ?? ART["ui-kits"];
   return (
     <span
       className={cn(
         "inline-flex items-center justify-center overflow-hidden rounded-xl",
-        ART[category] ? "bg-gradient-to-br " + ART[category].gradient : "bg-primary",
+        art ? "bg-gradient-to-br " + art.gradient : "bg-primary",
         className ?? "h-16 w-16"
       )}
       aria-hidden
