@@ -7,13 +7,12 @@ import { SellerCTA } from "@/components/home/SellerCTA";
 import { Testimonials } from "@/components/home/Testimonials";
 import { TrendingSection } from "@/components/home/TrendingSection";
 import { WhySection } from "@/components/home/WhySection";
-import { getAllProducts, getCreators, getFeatured, getTrending } from "@/lib/api";
+import { getAllProducts, getFeatured, getTrending } from "@/lib/api";
 
 export default async function HomePage() {
-  const [featured, trending, creators, allProducts] = await Promise.all([
+  const [featured, trending, allProducts] = await Promise.all([
     getFeatured(6),
     getTrending(6),
-    getCreators(6),
     getAllProducts(),
   ]);
 
@@ -37,7 +36,7 @@ export default async function HomePage() {
 
         <TrendingSection products={trending} />
 
-        <CreatorsSection creators={creators} />
+        <CreatorsSection />
 
         <WhySection />
 

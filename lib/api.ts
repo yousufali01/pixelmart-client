@@ -1,8 +1,7 @@
 import "server-only";
 
-import { MOCK_CREATORS, MOCK_PRODUCTS, MOCK_REVIEWS } from "@/lib/data";
+import { MOCK_PRODUCTS, MOCK_REVIEWS } from "@/lib/data";
 import type {
-  Creator,
   Product,
   ProductPage,
   ProductQuery,
@@ -255,15 +254,6 @@ export async function getRelated(slug: string, limit = 3): Promise<Product[]> {
   return all
     .filter((p) => p.slug !== slug && p.category === product.category)
     .slice(0, limit);
-}
-
-export async function getCreators(limit = 6): Promise<Creator[]> {
-  return apiGet<Creator[]>("/creators", MOCK_CREATORS).then((list) => list.slice(0, limit));
-}
-
-export async function getCreator(username: string): Promise<Creator | null> {
-  const list = await apiGet<Creator[]>("/creators", MOCK_CREATORS);
-  return list.find((c) => c.username === username) ?? null;
 }
 
 export async function getProductReviews(slug: string): Promise<Review[]> {

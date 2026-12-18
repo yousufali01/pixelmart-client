@@ -27,6 +27,16 @@ export interface Creator {
   tone: "violet" | "navy" | "mint";
 }
 
+/** Public featured creator returned by GET /api/v1/creators. */
+export interface FeaturedCreator {
+  id: string;
+  shopName: string;
+  shopSlug: string;
+  logoUrl: string;
+  bio: string;
+  productCount: number;
+}
+
 export interface Product {
   id?: string;
   slug: string;
