@@ -31,7 +31,12 @@ export function TrendingCard({ product, rank, className }: TrendingCardProps) {
       </span>
 
       <div className="flex items-start gap-3 pt-1.5">
-        <ProductThumb category={product.category} className="h-16 w-16" />
+        <span className="overflow-hidden rounded-xl">
+          <ProductThumb
+            category={product.category}
+            className="h-16 w-16 transition-transform duration-300 group-hover:scale-105"
+          />
+        </span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
             {categoryName(product.category)}
@@ -39,7 +44,10 @@ export function TrendingCard({ product, rank, className }: TrendingCardProps) {
           <h3 className="mt-0.5 line-clamp-2 font-display text-sm font-semibold leading-snug transition-colors group-hover:text-primary">
             {product.title}
           </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 truncate text-xs font-medium text-foreground/80">
+            {product.creator}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {formatCompact(product.sales)} sales · {product.reviews} reviews
           </p>
         </div>
@@ -50,8 +58,13 @@ export function TrendingCard({ product, rank, className }: TrendingCardProps) {
           <RatingStars rating={product.rating} size={12} />
           <span className="text-xs text-muted-foreground">{product.rating}</span>
         </span>
-        <span className="font-display text-base font-bold">
-          {formatPrice(product.price)}
+        <span className="flex items-baseline gap-1.5">
+          {product.originalPrice && product.originalPrice > product.price && (
+            <span className="text-xs text-muted-foreground line-through">
+              {formatPrice(product.originalPrice)}
+            </span>
+          )}
+          <span className="font-display text-base font-bold">{formatPrice(product.price)}</span>
         </span>
       </div>
     </Link>
