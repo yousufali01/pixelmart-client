@@ -38,13 +38,17 @@ export function Footer() {
           <div className="col-span-2 lg:col-span-1">
             <Logo href={null} tone="dark" className="[&_img]:h-10" />
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">
-              Curated multi-vendor digital marketplace for UI kits, templates, code assets, and
-              creative resources.
+              Curated multi-vendor digital marketplace for UI kits, templates,
+              code assets, and creative resources.
             </p>
             <div className="mt-5 flex items-center gap-2">
               {[
                 { href: "https://github.com", label: "GitHub", icon: Github },
-                { href: "https://twitter.com", label: "X / Twitter", icon: Twitter },
+                {
+                  href: "https://twitter.com",
+                  label: "X / Twitter",
+                  icon: Twitter,
+                },
               ].map(({ href, label, icon: Icon }) => (
                 <Link
                   key={label}
@@ -89,13 +93,16 @@ export function Footer() {
             <ul className="mt-4 space-y-3 text-sm text-white/60">
               <li className="flex items-center gap-2.5">
                 <Mail className="h-4 w-4 shrink-0 text-mint" />
-                <a href="mailto:support@pixelmart.dev" className="transition-colors hover:text-white">
+                <a
+                  href="mailto:support@pixelmart.dev"
+                  className="transition-colors hover:text-white"
+                >
                   support@pixelmart.dev
                 </a>
               </li>
               <li className="flex items-center gap-2.5">
                 <MapPin className="h-4 w-4 shrink-0 text-mint" />
-                Dhaka, Bangladesh
+                Road-9/A, House-37, Sector-5, Uttara, Dhaka, Bangladesh
               </li>
             </ul>
           </div>
@@ -107,7 +114,10 @@ export function Footer() {
           <p>© 2026 PixelMart. All rights reserved.</p>
           <p className="flex items-center gap-2">
             Made with
-            <span className="inline-block h-2 w-2 rounded-sm bg-mint" aria-hidden />
+            <span
+              className="inline-block h-2 w-2 rounded-sm bg-mint"
+              aria-hidden
+            />
             for digital creators
           </p>
         </div>
