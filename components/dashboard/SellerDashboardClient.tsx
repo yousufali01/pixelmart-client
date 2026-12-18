@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
+import { SellerProductForm, type CategoryOption } from "@/components/dashboard/SellerProductForm";
 import { DashboardTabs, type TabItem } from "@/components/dashboard/DashboardTabs";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
 import { RevenueChart, type ChartPoint } from "@/components/dashboard/RevenueChart";
@@ -24,8 +25,6 @@ import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   apiRequest,
   extractArray,
@@ -37,14 +36,19 @@ import { useToast } from "@/providers/ToastProvider";
 
 type RecordItem = Record<string, unknown>;
 
-const CATEGORY_OPTIONS = [
-  "ui-kits",
-  "design-systems",
-  "code-templates",
-  "nextjs-saas",
-  "3d-icons",
-  "illustrations",
+/** Used only if GET /categories fails; same slugs as the backend seed. */
+const FALLBACK_CATEGORIES: CategoryOption[] = [
+  { slug: "ui-kits", name: "UI Kits" },
+  { slug: "design-systems", name: "Design Systems" },
+  { slug: "code-templates", name: "Code Templates" },
+  { slug: "nextjs-saas", name: "Next.js SaaS" },
+  { slug: "3d-icons", name: "3D & Icons" },
+  { slug: "illustrations", name: "Illustrations" },
 ];
+
+function productStatus(row: RecordItem): string {
+  return String(row.approvalStatus ?? row.status ?? "").toUpperCase();
+}
 
 export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   const { toast } = useToast();
@@ -68,17 +72,9 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   // Product Form Dialog
   const [productModalOpen, setProductModalOpen] = React.useState(false);
   const [editingProduct, setEditingProduct] = React.useState<RecordItem | null>(null);
-  const [title, setTitle] = React.useState("");
-  const [subtitle, setSubtitle] = React.useState("");
-  const [category, setCategory] = React.useState("ui-kits");
-  const [price, setPrice] = React.useState("49");
-  const [description, setDescription] = React.useState("");
-  const [tags, setTags] = React.useState("");
-  const [fileUrl, setFileUrl] = React.useState("");
-  const [previewUrl, setPreviewUrl] = React.useState("");
-  const [assetFile, setAssetFile] = React.useState<File | null>(null);
-  const [formSaving, setFormSaving] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const [formKey, setFormKey] = React.useState(0);
+  const [formBusy, setFormBusy] = React.useState(false);
+  const [categories, setCategories] = React.useState<CategoryOption[]>([]);
 
   // Delete confirmation
   const [deletingProduct, setDeletingProduct] = React.useState<RecordItem | null>(null);
@@ -123,11 +119,24 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
     }
   }, []);
 
+  const loadCategories = React.useCallback(async () => {
+    try {
+      const res = await apiRequest<unknown>("/categories");
+      const list = extractArray<RecordItem>(res.data)
+        .map((c) => ({ slug: String(c.slug ?? ""), name: String(c.name ?? c.slug ?? "") }))
+        .filter((c) => c.slug);
+      setCategories(list.length > 0 ? list : FALLBACK_CATEGORIES);
+    } catch {
+      setCategories(FALLBACK_CATEGORIES);
+    }
+  }, []);
+
   React.useEffect(() => {
     void loadProducts();
     void loadOrders();
     void loadReviews();
-  }, [loadProducts, loadOrders, loadReviews]);
+    void loadCategories();
+  }, [loadProducts, loadOrders, loadReviews, loadCategories]);
 
   const completedOrders = React.useMemo(
     () =>
@@ -147,11 +156,9 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
     return sum + sellerShare;
   }, 0);
 
-  const approvedCount = products.filter(
-    (p) => String(p.approvalStatus ?? p.status ?? "").toUpperCase() === "APPROVED"
-  ).length;
-  const pendingCount = products.filter(
-    (p) => String(p.approvalStatus ?? p.status ?? "").toUpperCase() === "PENDING"
+  const approvedCount = products.filter((p) => productStatus(p) === "APPROVED").length;
+  const pendingCount = products.filter((p) =>
+    ["PENDING", "PENDING_REVIEW"].includes(productStatus(p))
   ).length;
 
   const chartData: ChartPoint[] = React.useMemo(() => {
@@ -171,102 +178,23 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
 
   const openCreateModal = () => {
     setEditingProduct(null);
-    setTitle("");
-    setSubtitle("");
-    setCategory("ui-kits");
-    setPrice("49");
-    setDescription("");
-    setTags("");
-    setFileUrl("");
-    setPreviewUrl("");
-    setAssetFile(null);
-    setFormError(null);
+    setFormKey((k) => k + 1);
     setProductModalOpen(true);
   };
 
   const openEditModal = (prod: RecordItem) => {
     setEditingProduct(prod);
-    setTitle(String(prod.title ?? ""));
-    setSubtitle(String(prod.subtitle ?? prod.shortDescription ?? ""));
-    setCategory(
-      typeof prod.category === "string"
-        ? prod.category
-        : String((prod.category as RecordItem | undefined)?.slug ?? "ui-kits")
-    );
-    setPrice(String(prod.price ?? 0));
-    setDescription(
-      Array.isArray(prod.description)
-        ? prod.description.join("\n")
-        : String(prod.description ?? "")
-    );
-    setTags(Array.isArray(prod.tags) ? prod.tags.join(", ") : String(prod.tags ?? ""));
-    setFileUrl(String(prod.fileUrl ?? prod.downloadUrl ?? ""));
-    setPreviewUrl(String(prod.previewUrl ?? prod.thumbnail ?? ""));
-    setAssetFile(null);
-    setFormError(null);
+    setFormKey((k) => k + 1);
     setProductModalOpen(true);
   };
 
-  const handleSaveProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    if (title.trim().length < 3) {
-      setFormError("Product title must be at least 3 characters.");
-      return;
-    }
-    const numericPrice = Number(price);
-    if (Number.isNaN(numericPrice) || numericPrice < 0) {
-      setFormError("Price must be a valid non-negative number.");
-      return;
-    }
-
-    setFormSaving(true);
-    try {
-      const payload: Record<string, unknown> = {
-        title: title.trim(),
-        subtitle: subtitle.trim(),
-        category,
-        price: numericPrice,
-        description: description.trim(),
-        tags: tags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-        ...(fileUrl.trim() ? { fileUrl: fileUrl.trim() } : {}),
-        ...(previewUrl.trim() ? { previewUrl: previewUrl.trim() } : {}),
-      };
-
-      let body: BodyInit = JSON.stringify(payload);
-      if (assetFile) {
-        const fd = new FormData();
-        Object.entries(payload).forEach(([k, v]) => {
-          fd.append(k, Array.isArray(v) ? JSON.stringify(v) : String(v));
-        });
-        fd.append("file", assetFile);
-        body = fd;
-      }
-
-      if (editingProduct) {
-        await apiRequest(`/seller/products/${getId(editingProduct)}`, {
-          method: "PATCH",
-          body,
-        });
-        toast.success("Product updated", "Your changes have been saved.");
-      } else {
-        await apiRequest("/seller/products", {
-          method: "POST",
-          body,
-        });
-        toast.success("Product submitted", "Your product is now in review.");
-      }
-
-      setProductModalOpen(false);
-      await loadProducts();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to save product.");
-    } finally {
-      setFormSaving(false);
-    }
+  const handleProductSaved = (saved: RecordItem) => {
+    const status = String(saved.status ?? "pending_review").toLowerCase();
+    toast.success(
+      editingProduct ? "Product updated" : "Product submitted",
+      status === "pending_review" ? "It is now waiting for admin approval." : "Your changes have been saved."
+    );
+    void loadProducts();
   };
 
   const handleDeleteProduct = async () => {
@@ -325,9 +253,18 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       render: (row) => (
         <div className="space-y-1">
           <StatusBadge status={String(row.approvalStatus ?? row.status ?? "PENDING")} />
-          {Boolean(row.rejectionReason || row.moderationNote) && (
+          {productStatus(row) === "REJECTED" &&
+            Boolean(
+              row.rejectionReason ||
+                row.moderationNote ||
+                (row.moderation as RecordItem | null | undefined)?.reason
+            ) && (
             <p className="max-w-[180px] truncate text-[11px] text-destructive">
-              {String(row.rejectionReason ?? row.moderationNote)}
+              {String(
+                row.rejectionReason ??
+                  row.moderationNote ??
+                  (row.moderation as RecordItem | null | undefined)?.reason
+              )}
             </p>
           )}
         </div>
@@ -667,130 +604,23 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       {/* Create / Edit Product Modal */}
       <DashboardDialog
         open={productModalOpen}
-        onOpenChange={setProductModalOpen}
+        onOpenChange={(open) => {
+          // Keep the dialog open while files are uploading.
+          if (!open && formBusy) return;
+          setProductModalOpen(open);
+        }}
         title={editingProduct ? "Edit Product" : "Upload New Product"}
-        description="Submit product details and asset files to the backend."
+        description="Upload images and files securely, then submit your product for admin review."
         className="max-w-xl"
       >
-        <form onSubmit={handleSaveProduct} className="space-y-4">
-          {formError && (
-            <div className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {formError}
-            </div>
-          )}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="prod-title">Product Title</Label>
-              <Input
-                id="prod-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Nova UI Kit Pro"
-                required
-              />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="prod-subtitle">Subtitle</Label>
-              <Input
-                id="prod-subtitle"
-                value={subtitle}
-                onChange={(e) => setSubtitle(e.target.value)}
-                placeholder="Modern SaaS component library for Figma & React"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="prod-cat">Category</Label>
-              <select
-                id="prod-cat"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                {CATEGORY_OPTIONS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="prod-price">Price (USD)</Label>
-              <Input
-                id="prod-price"
-                type="number"
-                min={0}
-                step="0.01"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="prod-desc">Description</Label>
-            <textarea
-              id="prod-desc"
-              rows={3}
-              className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe what's included, tech stack, and license..."
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="prod-preview">Preview Image URL</Label>
-              <Input
-                id="prod-preview"
-                type="url"
-                value={previewUrl}
-                onChange={(e) => setPreviewUrl(e.target.value)}
-                placeholder="https://..."
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="prod-file-url">Asset File URL (or upload below)</Label>
-              <Input
-                id="prod-file-url"
-                type="url"
-                value={fileUrl}
-                onChange={(e) => setFileUrl(e.target.value)}
-                placeholder="https://..."
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="prod-upload">Upload Deliverable (.zip / archive)</Label>
-            <Input
-              id="prod-upload"
-              type="file"
-              onChange={(e) => setAssetFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="prod-tags">Tags (comma-separated)</Label>
-            <Input
-              id="prod-tags"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              placeholder="nextjs, tailwind, dashboard"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setProductModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={formSaving}>
-              {formSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {editingProduct ? "Update Product" : "Submit Product"}
-            </Button>
-          </div>
-        </form>
+        <SellerProductForm
+          key={formKey}
+          product={editingProduct}
+          categories={categories}
+          onCancel={() => setProductModalOpen(false)}
+          onSaved={handleProductSaved}
+          onBusyChange={setFormBusy}
+        />
       </DashboardDialog>
 
       {/* Delete Confirmation Dialog */}
