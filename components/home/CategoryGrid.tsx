@@ -1,10 +1,30 @@
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 
 import { CategoryIcon } from "@/components/product/CategoryIcon";
 import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
+import { Button } from "@/components/ui/button";
 import { CATEGORIES, MOCK_PRODUCTS } from "@/lib/data";
+import { cn } from "@/lib/utils";
+
+const ACCENTS = [
+  {
+    icon: "bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground",
+    glow: "from-primary/20 via-primary/5",
+    ring: "group-hover:border-primary/40",
+  },
+  {
+    icon: "bg-navy/10 text-navy dark:bg-primary/15 dark:text-primary group-hover:bg-navy group-hover:text-white dark:group-hover:bg-primary dark:group-hover:text-primary-foreground",
+    glow: "from-navy/20 via-navy/5 dark:from-primary/20",
+    ring: "group-hover:border-navy/40 dark:group-hover:border-primary/40",
+  },
+  {
+    icon: "bg-mint/20 text-[hsl(var(--mint-strong))] dark:bg-mint/15 dark:text-mint group-hover:bg-mint group-hover:text-navy",
+    glow: "from-mint/25 via-mint/5",
+    ring: "group-hover:border-mint/50",
+  },
+] as const;
 
 export function CategoryGrid() {
   return (
@@ -13,36 +33,86 @@ export function CategoryGrid() {
         eyebrow="Browse by category"
         title="Find your next shortcut"
         description="Six curated categories, each reviewed for quality before it goes live."
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/categories">
+              All categories
+              <ArrowRight />
+            </Link>
+          </Button>
+        }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
         {CATEGORIES.map((category, i) => {
           const count = MOCK_PRODUCTS.filter((p) => p.category === category.id).length;
+          const accent = ACCENTS[i % ACCENTS.length];
           return (
             <MotionSection
               key={category.id}
               as="div"
               delay={i * 0.05}
-              y={12}
+              y={14}
               className="h-full"
             >
               <Link
                 href={`/explore?category=${category.id}`}
-                className="group flex h-full flex-col gap-3 rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-card-hover"
+                className={cn(
+                  "group relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:shadow-card-hover sm:p-7",
+                  accent.ring
+                )}
               >
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
-                  <CategoryIcon name={category.icon} className="h-6 w-6" />
-                </span>
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display text-lg font-semibold">{category.name}</h3>
-                  <ArrowUpRight className="h-4 w-4 text-muted-foreground transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary" />
+                {/* corner glow */}
+                <span
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-gradient-to-bl to-transparent opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100",
+                    accent.glow
+                  )}
+                />
+                {/* subtle dot grid */}
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 opacity-[0.35] [background-image:radial-gradient(hsl(var(--border))_1px,transparent_1px)] [background-size:18px_18px] [mask-image:linear-gradient(to_bottom_left,black,transparent_65%)]"
+                />
+
+                <div className="relative flex items-start justify-between gap-4">
+                  <span
+                    className={cn(
+                      "inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-all duration-300 group-hover:scale-105 group-hover:shadow-lg",
+                      accent.icon
+                    )}
+                  >
+                    <CategoryIcon name={category.icon} className="h-6 w-6" />
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-display text-xs font-semibold tabular-nums text-muted-foreground/60">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background text-muted-foreground transition-all duration-300 group-hover:border-transparent group-hover:bg-primary group-hover:text-primary-foreground">
+                      <ArrowUpRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    </span>
+                  </span>
                 </div>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  {category.description}
-                </p>
-                <span className="mt-auto pt-1 text-xs font-semibold uppercase tracking-wide text-primary">
-                  {count} {count === 1 ? "product" : "products"}
-                </span>
+
+                <div className="relative mt-5 flex-1">
+                  <h3 className="font-display text-lg font-semibold tracking-tight transition-colors group-hover:text-primary sm:text-xl">
+                    {category.name}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    {category.description}
+                  </p>
+                </div>
+
+                <div className="relative mt-5 flex items-center justify-between border-t border-border/60 pt-4">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-primary">
+                    {count} {count === 1 ? "product" : "products"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                    Explore
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
+                  </span>
+                </div>
               </Link>
             </MotionSection>
           );
