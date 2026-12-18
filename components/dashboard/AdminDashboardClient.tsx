@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  Archive,
   Ban,
   BarChart3,
   Check,
@@ -36,7 +37,20 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import {
+  MIN_REJECTION_REASON_LENGTH,
+  PRODUCT_STATUSES,
+  PRODUCT_STATUS_LABELS,
+  type ProductStatus,
+  moderationReason,
+  normalizeProductStatus,
+  rejectionReasonError,
+} from "@/lib/moderation";
+import { cn } from "@/lib/utils";
 import { useToast } from "@/providers/ToastProvider";
+
+type ProductFilter = ProductStatus | "all";
+const PRODUCT_FILTERS: ProductFilter[] = ["pending_review", "approved", "rejected", "archived", "draft", "all"];
 
 type RecordItem = Record<string, unknown>;
 
@@ -62,6 +76,8 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const [products, setProducts] = React.useState<RecordItem[]>([]);
   const [productsLoading, setProductsLoading] = React.useState(true);
   const [productsError, setProductsError] = React.useState<string | null>(null);
+  const [productFilter, setProductFilter] = React.useState<ProductFilter>("pending_review");
+  const [productCounts, setProductCounts] = React.useState<Record<string, number> | null>(null);
 
   // Orders
   const [orders, setOrders] = React.useState<RecordItem[]>([]);
@@ -84,9 +100,15 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const [reviewsLoading, setReviewsLoading] = React.useState(true);
   const [reviewsError, setReviewsError] = React.useState<string | null>(null);
 
-  // Reject product modal
+  // Product moderation modals
   const [rejectTarget, setRejectTarget] = React.useState<RecordItem | null>(null);
   const [rejectReason, setRejectReason] = React.useState("");
+  const [rejectTouched, setRejectTouched] = React.useState(false);
+  const [rejectError, setRejectError] = React.useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = React.useState<RecordItem | null>(null);
+  const [archiveReason, setArchiveReason] = React.useState("");
+  const [deleteTarget, setDeleteTarget] = React.useState<RecordItem | null>(null);
+  const [dialogError, setDialogError] = React.useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = React.useState<string | null>(null);
 
   const loadOverview = React.useCallback(async () => {
@@ -131,14 +153,18 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     setProductsLoading(true);
     setProductsError(null);
     try {
-      const res = await apiRequest<unknown>("/admin/products");
+      const params = new URLSearchParams({ limit: "50" });
+      if (productFilter !== "all") params.set("status", productFilter);
+      const res = await apiRequest<unknown>(`/admin/products?${params.toString()}`);
       setProducts(extractArray(res.data));
+      const counts = res.meta?.statusCounts;
+      setProductCounts(counts ?? null);
     } catch (err) {
       setProductsError(err instanceof Error ? err.message : "Failed to load products.");
     } finally {
       setProductsLoading(false);
     }
-  }, []);
+  }, [productFilter]);
 
   const loadOrders = React.useCallback(async () => {
     setOrdersLoading(true);
@@ -247,26 +273,100 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     }
   };
 
-  const handleProductDecision = async (
+  /** Runs one moderation call; errors surface as a toast (or in the open dialog). */
+  const runProductAction = async (
     productId: string,
-    status: "APPROVED" | "REJECTED",
-    reason?: string
-  ) => {
+    request: () => Promise<unknown>,
+    success: { title: string; description?: string },
+    { inDialog = false }: { inDialog?: boolean } = {}
+  ): Promise<boolean> => {
     setActionBusyId(productId);
+    setDialogError(null);
     try {
-      const action = status === "APPROVED" ? "approve" : "reject";
-      await apiRequest(`/admin/products/${productId}/${action}`, {
-        method: "POST",
-        body: JSON.stringify(reason ? { reason } : {}),
-      });
-      setRejectTarget(null);
-      setRejectReason("");
+      await request();
+      toast.success(success.title, success.description);
       await loadProducts();
+      return true;
     } catch (err) {
-      setProductsError(err instanceof Error ? err.message : "Failed to moderate product.");
+      const message = err instanceof Error ? err.message : "Moderation action failed.";
+      if (inDialog) setDialogError(message);
+      else toast.error("Action failed", message);
+      return false;
     } finally {
       setActionBusyId(null);
     }
+  };
+
+  const titleOf = (row: RecordItem) => String(row.title ?? "Product");
+
+  const handleApproveProduct = (row: RecordItem) =>
+    runProductAction(
+      getId(row),
+      () => apiRequest(`/admin/products/${getId(row)}/approve`, { method: "POST", body: JSON.stringify({}) }),
+      { title: "Product approved", description: `"${titleOf(row)}" is now live in the marketplace.` }
+    );
+
+  const openRejectDialog = (row: RecordItem) => {
+    setRejectTarget(row);
+    setRejectReason("");
+    setRejectTouched(false);
+    setRejectError(null);
+    setDialogError(null);
+  };
+
+  const handleRejectProduct = async () => {
+    if (!rejectTarget) return;
+    setRejectTouched(true);
+    const problem = rejectionReasonError(rejectReason);
+    setRejectError(problem);
+    if (problem) return;
+    const row = rejectTarget;
+    const done = await runProductAction(
+      getId(row),
+      () =>
+        apiRequest(`/admin/products/${getId(row)}/reject`, {
+          method: "POST",
+          body: JSON.stringify({ reason: rejectReason.trim() }),
+        }),
+      { title: "Product rejected", description: `The seller can see your reason for "${titleOf(row)}".` },
+      { inDialog: true }
+    );
+    if (done) {
+      setRejectTarget(null);
+      setRejectReason("");
+    }
+  };
+
+  const handleArchiveProduct = async () => {
+    if (!archiveTarget) return;
+    const row = archiveTarget;
+    const reason = archiveReason.trim();
+    const done = await runProductAction(
+      getId(row),
+      () =>
+        apiRequest(`/admin/products/${getId(row)}/archive`, {
+          method: "POST",
+          body: JSON.stringify(reason ? { reason } : {}),
+        }),
+      { title: "Product archived", description: `"${titleOf(row)}" is hidden from the marketplace.` },
+      { inDialog: true }
+    );
+    if (done) {
+      setArchiveTarget(null);
+      setArchiveReason("");
+    }
+  };
+
+  const handleDeleteProduct = async () => {
+    if (!deleteTarget) return;
+    const row = deleteTarget;
+    const done = await runProductAction(
+      getId(row),
+      () => apiRequest(`/admin/products/${getId(row)}`, { method: "DELETE" }),
+      { title: "Product deleted", description: `"${titleOf(row)}" was permanently removed.` },
+      { inDialog: true }
+    );
+    if (done) setDeleteTarget(null);
   };
 
   const handleSaveCommission = async (e: React.FormEvent) => {
@@ -331,7 +431,12 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     overview?.gmv ??
     orders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.amount ?? 0), 0);
   const totalUsers = overview?.totalUsers ?? users.length;
-  const totalProducts = overview?.totalProducts ?? products.length;
+  const totalProducts =
+    overview?.totalProducts ??
+    (productCounts ? Object.values(productCounts).reduce((sum, n) => sum + n, 0) : products.length);
+  const pendingProducts =
+    productCounts?.pending_review ??
+    products.filter((p) => normalizeProductStatus(p.status) === "pending_review").length;
   const totalOrders = overview?.totalOrders ?? orders.length;
 
   const chartData: ChartPoint[] = React.useMemo(() => {
@@ -353,7 +458,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     { id: "overview", label: "Overview", icon: BarChart3 },
     { id: "users", label: "Users", icon: Users, badge: users.length },
     { id: "sellers", label: "Seller Apps", icon: Store, badge: applications.length },
-    { id: "products", label: "Product Approvals", icon: CheckSquare, badge: products.length },
+    { id: "products", label: "Product Approvals", icon: CheckSquare, badge: pendingProducts },
     { id: "orders", label: "Orders", icon: ShoppingBag, badge: orders.length },
     { id: "payments", label: "Payments", icon: CreditCard, badge: payments.length },
     { id: "commission", label: "Commission", icon: Percent },
@@ -482,11 +587,19 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       header: "Product",
       render: (row) => {
         const seller = row.seller as RecordItem | undefined;
+        const files = row.fileSummary as RecordItem | undefined;
+        const fileCount = Number(files?.count ?? (Array.isArray(row.files) ? row.files.length : 0));
         return (
-          <div>
-            <p className="font-medium">{String(row.title ?? "Untitled")}</p>
-            <p className="text-xs text-muted-foreground">
-              {String(seller?.name ?? row.creator ?? "Seller")}
+          <div className="max-w-[260px]">
+            <p className="truncate font-medium">{String(row.title ?? "Untitled")}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {String(seller?.name || seller?.email || row.creator || "Seller")}
+              {" · "}
+              {fileCount === 0 ? (
+                <span className="text-destructive">no files</span>
+              ) : (
+                `${fileCount} file${fileCount === 1 ? "" : "s"}`
+              )}
             </p>
           </div>
         );
@@ -500,8 +613,26 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     {
       key: "status",
       header: "Approval",
+      render: (row) => {
+        const status = normalizeProductStatus(row.status ?? row.approvalStatus);
+        const reason = moderationReason(row);
+        return (
+          <div className="max-w-[240px] space-y-1">
+            <StatusBadge status={status === "unknown" ? String(row.status ?? "PENDING") : status} />
+            {reason && (status === "rejected" || status === "archived") && (
+              <p className="line-clamp-2 text-[11px] text-muted-foreground" title={reason}>
+                {reason}
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "updated",
+      header: "Updated",
       render: (row) => (
-        <StatusBadge status={String(row.approvalStatus ?? row.status ?? "PENDING")} />
+        <span className="text-xs text-muted-foreground">{formatDate(row.updatedAt ?? row.createdAt)}</span>
       ),
     },
     {
@@ -510,35 +641,94 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       className: "text-right",
       render: (row) => {
         const id = getId(row);
+        const status = normalizeProductStatus(row.status ?? row.approvalStatus);
+        const busy = actionBusyId === id;
         return (
           <div className="flex justify-end gap-1.5">
+            {status === "pending_review" && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => handleApproveProduct(row)}>
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5 text-mint" />}
+                Approve
+              </Button>
+            )}
+            {(status === "pending_review" || status === "approved") && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                disabled={busy}
+                onClick={() => openRejectDialog(row)}
+              >
+                <X className="h-3.5 w-3.5" />
+                Reject
+              </Button>
+            )}
+            {status !== "archived" && (
+              <Button
+                size="icon"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setArchiveTarget(row);
+                  setArchiveReason("");
+                  setDialogError(null);
+                }}
+                aria-label={`Archive ${titleOf(row)}`}
+                title="Archive"
+              >
+                <Archive className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
-              size="sm"
-              variant="outline"
-              disabled={actionBusyId === id}
-              onClick={() => handleProductDecision(id, "APPROVED")}
-            >
-              <Check className="h-3.5 w-3.5 text-mint" />
-              Approve
-            </Button>
-            <Button
-              size="sm"
+              size="icon"
               variant="ghost"
               className="text-destructive hover:text-destructive"
-              disabled={actionBusyId === id}
+              disabled={busy}
               onClick={() => {
-                setRejectTarget(row);
-                setRejectReason("");
+                setDeleteTarget(row);
+                setDialogError(null);
               }}
+              aria-label={`Delete ${titleOf(row)}`}
+              title="Delete permanently"
             >
-              <X className="h-3.5 w-3.5" />
-              Reject
+              <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>
         );
       },
     },
   ];
+
+  const productFilterBar = (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter products by status">
+      {PRODUCT_FILTERS.map((filter) => {
+        const count =
+          filter === "all"
+            ? productCounts
+              ? PRODUCT_STATUSES.reduce((sum, key) => sum + (productCounts[key] ?? 0), 0)
+              : undefined
+            : productCounts?.[filter];
+        const active = productFilter === filter;
+        return (
+          <button
+            key={filter}
+            type="button"
+            aria-pressed={active}
+            onClick={() => setProductFilter(filter)}
+            className={cn(
+              "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+              active
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-background text-muted-foreground hover:bg-muted"
+            )}
+          >
+            {filter === "all" ? "All" : PRODUCT_STATUS_LABELS[filter]}
+            {count !== undefined && <span className="ml-1 opacity-80">{count}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const orderColumns: ColumnDef<RecordItem>[] = [
     {
@@ -742,7 +932,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
                 className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
               >
                 <span>Product Submissions</span>
-                <span className="font-semibold">{products.length}</span>
+                <span className="font-semibold">{pendingProducts}</span>
               </button>
               <button
                 type="button"
@@ -795,7 +985,17 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
           loading={productsLoading}
           error={productsError}
           onRetry={loadProducts}
-          emptyTitle="No products in queue"
+          actions={productFilterBar}
+          emptyTitle={
+            productFilter === "all"
+              ? "No products yet"
+              : `No ${PRODUCT_STATUS_LABELS[productFilter].toLowerCase()} products`
+          }
+          emptyDescription={
+            productFilter === "pending_review"
+              ? "New seller submissions will appear here for review."
+              : "Products with this status will appear here."
+          }
         />
       )}
 
@@ -884,36 +1084,155 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       {/* Reject Product Modal */}
       <DashboardDialog
         open={Boolean(rejectTarget)}
-        onOpenChange={(open) => !open && setRejectTarget(null)}
-        title="Reject Product Submission"
+        onOpenChange={(open) => !open && actionBusyId === null && setRejectTarget(null)}
+        title="Reject Product"
         description={
-          rejectTarget ? `Provide a moderation note for "${String(rejectTarget.title ?? "")}".` : undefined
+          rejectTarget
+            ? `Tell the seller why "${titleOf(rejectTarget)}" was rejected. They will see this reason in their dashboard.`
+            : undefined
         }
       >
-        <div className="space-y-4">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleRejectProduct();
+          }}
+        >
+          {dialogError && (
+            <div role="alert" className="rounded-xl bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+              {dialogError}
+            </div>
+          )}
           <div className="space-y-2">
-            <Label htmlFor="reject-reason">Reason / Feedback</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="reject-reason">Rejection reason (required)</Label>
+              <span
+                className={cn(
+                  "text-[11px]",
+                  rejectReason.trim().length >= MIN_REJECTION_REASON_LENGTH ? "text-mint" : "text-muted-foreground"
+                )}
+              >
+                {rejectReason.trim().length}/{MIN_REJECTION_REASON_LENGTH} min
+              </span>
+            </div>
             <textarea
               id="reject-reason"
-              rows={3}
+              rows={4}
+              required
+              maxLength={1000}
+              aria-invalid={Boolean(rejectTouched && rejectError)}
+              aria-describedby={rejectTouched && rejectError ? "reject-reason-error" : undefined}
               className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              placeholder="e.g. Missing license file or broken preview archive"
+              placeholder="e.g. The download archive is missing the Figma source file promised in the description."
               value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
+              onChange={(e) => {
+                setRejectReason(e.target.value);
+                if (rejectTouched) setRejectError(rejectionReasonError(e.target.value));
+              }}
             />
+            {rejectTouched && rejectError && (
+              <p id="reject-reason-error" className="text-xs text-destructive">
+                {rejectError}
+              </p>
+            )}
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setRejectTarget(null)}>
+            <Button type="button" variant="outline" onClick={() => setRejectTarget(null)} disabled={actionBusyId !== null}>
               Cancel
             </Button>
             <Button
+              type="submit"
               variant="destructive"
-              disabled={!rejectTarget || actionBusyId === getId(rejectTarget)}
-              onClick={() =>
-                rejectTarget && handleProductDecision(getId(rejectTarget), "REJECTED", rejectReason)
-              }
+              disabled={!rejectTarget || actionBusyId === getId(rejectTarget) || Boolean(rejectTouched && rejectionReasonError(rejectReason))}
             >
+              {rejectTarget && actionBusyId === getId(rejectTarget) && <Loader2 className="h-4 w-4 animate-spin" />}
               Confirm Rejection
+            </Button>
+          </div>
+        </form>
+      </DashboardDialog>
+
+      {/* Archive Product Modal */}
+      <DashboardDialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(open) => !open && actionBusyId === null && setArchiveTarget(null)}
+        title="Archive Product"
+        description={
+          archiveTarget
+            ? `"${titleOf(archiveTarget)}" will be hidden from the marketplace. Existing buyers keep their downloads.`
+            : undefined
+        }
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleArchiveProduct();
+          }}
+        >
+          {dialogError && (
+            <div role="alert" className="rounded-xl bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+              {dialogError}
+            </div>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="archive-reason">Note for the seller (optional)</Label>
+            <textarea
+              id="archive-reason"
+              rows={3}
+              maxLength={1000}
+              className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              placeholder="e.g. Discontinued template replaced by a newer version"
+              value={archiveReason}
+              onChange={(e) => setArchiveReason(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setArchiveTarget(null)} disabled={actionBusyId !== null}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!archiveTarget || actionBusyId === getId(archiveTarget)}>
+              {archiveTarget && actionBusyId === getId(archiveTarget) && <Loader2 className="h-4 w-4 animate-spin" />}
+              Archive Product
+            </Button>
+          </div>
+        </form>
+      </DashboardDialog>
+
+      {/* Delete Product Modal */}
+      <DashboardDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !open && actionBusyId === null && setDeleteTarget(null)}
+        title="Delete Product Permanently"
+        description={
+          deleteTarget
+            ? `"${titleOf(deleteTarget)}", its reviews and its stored files will be removed. This cannot be undone. Products that have been purchased must be archived instead.`
+            : undefined
+        }
+      >
+        <div className="space-y-4">
+          {dialogError && (
+            <div role="alert" className="rounded-xl bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+              {dialogError}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)} disabled={actionBusyId !== null}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!deleteTarget || actionBusyId === getId(deleteTarget)}
+              onClick={() => void handleDeleteProduct()}
+            >
+              {deleteTarget && actionBusyId === getId(deleteTarget) ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              Delete Permanently
             </Button>
           </div>
         </div>

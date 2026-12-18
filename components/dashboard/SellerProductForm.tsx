@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
+import { moderationReason } from "@/lib/moderation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -545,8 +546,17 @@ export function SellerProductForm({
 
       {isEdit && initialStatus === "approved" && (
         <p className="rounded-xl bg-primary/10 px-3 py-2 text-xs text-primary">
-          Saving changes to an approved product sends it back to admin review.
+          Changing the title, description, category, price, images or files sends this product back to
+          admin review. Tag-only changes stay live.
         </p>
+      )}
+
+      {isEdit && initialStatus === "rejected" && (
+        <div role="note" className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <p className="font-semibold">Rejected by admin</p>
+          {moderationReason(product ?? {}) && <p className="mt-0.5">{moderationReason(product ?? {})}</p>}
+          <p className="mt-1 text-destructive/80">Fix the issue above, then submit to send it back for review.</p>
+        </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -807,7 +817,9 @@ export function SellerProductForm({
               : hasFailed
                 ? "Retry & Submit"
                 : isEdit
-                  ? "Update Product"
+                  ? initialStatus === "rejected" || initialStatus === "draft"
+                    ? "Resubmit for Review"
+                    : "Update Product"
                   : `Submit Product${pendingUploads ? ` (${pendingUploads} upload${pendingUploads === 1 ? "" : "s"})` : ""}`}
         </Button>
       </div>

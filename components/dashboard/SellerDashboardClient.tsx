@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  AlertTriangle,
   BarChart3,
   Coins,
   Loader2,
@@ -32,6 +33,7 @@ import {
   formatMoney,
   getId,
 } from "@/lib/dashboard-api";
+import { moderationReason } from "@/lib/moderation";
 import { useToast } from "@/providers/ToastProvider";
 
 type RecordItem = Record<string, unknown>;
@@ -47,7 +49,8 @@ const FALLBACK_CATEGORIES: CategoryOption[] = [
 ];
 
 function productStatus(row: RecordItem): string {
-  return String(row.approvalStatus ?? row.status ?? "").toUpperCase();
+  const status = String(row.approvalStatus ?? row.status ?? "").toUpperCase();
+  return status === "PENDING" ? "PENDING_REVIEW" : status;
 }
 
 export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
@@ -157,9 +160,8 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   }, 0);
 
   const approvedCount = products.filter((p) => productStatus(p) === "APPROVED").length;
-  const pendingCount = products.filter((p) =>
-    ["PENDING", "PENDING_REVIEW"].includes(productStatus(p))
-  ).length;
+  const pendingCount = products.filter((p) => productStatus(p) === "PENDING_REVIEW").length;
+  const rejectedProducts = products.filter((p) => productStatus(p) === "REJECTED");
 
   const chartData: ChartPoint[] = React.useMemo(() => {
     const buckets = new Map<string, number>();
@@ -252,19 +254,18 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       header: "Approval Status",
       render: (row) => (
         <div className="space-y-1">
-          <StatusBadge status={String(row.approvalStatus ?? row.status ?? "PENDING")} />
-          {productStatus(row) === "REJECTED" &&
-            Boolean(
-              row.rejectionReason ||
-                row.moderationNote ||
-                (row.moderation as RecordItem | null | undefined)?.reason
-            ) && (
-            <p className="max-w-[180px] truncate text-[11px] text-destructive">
-              {String(
-                row.rejectionReason ??
-                  row.moderationNote ??
-                  (row.moderation as RecordItem | null | undefined)?.reason
-              )}
+          <StatusBadge status={productStatus(row) || "PENDING_REVIEW"} />
+          {["REJECTED", "ARCHIVED"].includes(productStatus(row)) && moderationReason(row) && (
+            <p
+              className={`line-clamp-3 max-w-[240px] text-[11px] ${
+                productStatus(row) === "REJECTED" ? "text-destructive" : "text-muted-foreground"
+              }`}
+              title={moderationReason(row)}
+            >
+              <span className="font-semibold">
+                {productStatus(row) === "REJECTED" ? "Reason: " : "Admin note: "}
+              </span>
+              {moderationReason(row)}
             </p>
           )}
         </div>
@@ -532,6 +533,39 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
               </Button>
             </CardContent>
           </Card>
+        </div>
+      )}
+
+      {activeTab === "products" && rejectedProducts.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm"
+        >
+          <p className="flex items-center gap-2 font-semibold text-destructive">
+            <AlertTriangle className="h-4 w-4" aria-hidden />
+            {rejectedProducts.length === 1
+              ? "1 product was rejected by an admin"
+              : `${rejectedProducts.length} products were rejected by an admin`}
+          </p>
+          <ul className="mt-3 space-y-2">
+            {rejectedProducts.map((row, idx) => (
+              <li
+                key={getId(row) || idx}
+                className="flex flex-col gap-2 rounded-xl bg-background/80 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium">{String(row.title ?? "Untitled")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {moderationReason(row) || "No reason was provided."}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" className="shrink-0" onClick={() => openEditModal(row)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit & resubmit
+                </Button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
