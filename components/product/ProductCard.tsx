@@ -14,6 +14,11 @@ export function findCreator(username: string): Creator | undefined {
   return MOCK_CREATORS.find((c) => c.username === username);
 }
 
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase() || "PM";
+}
+
 export function categoryName(id: Product["category"]): string {
   const known = CATEGORIES.find((c) => c.id === id)?.name;
   if (known) return known;
@@ -66,11 +71,15 @@ export function ProductCard({ product, creator, className }: ProductCardProps) {
         </h3>
         <p className="line-clamp-1 text-sm text-muted-foreground">{product.subtitle}</p>
 
-        {c && (
-          <div className="mt-auto flex items-center gap-2 pt-1">
-            <Avatar initials={c.initials} tone={c.tone} className="h-6 w-6 text-[10px]" />
-            <span className="text-xs font-medium text-muted-foreground">{c.name}</span>
-            {c.verified && <BadgeCheck className="h-3.5 w-3.5 text-primary" aria-label="Verified creator" />}
+        {(c || product.creator) && (
+          <div className="mt-auto flex min-w-0 items-center gap-2 pt-1">
+            <Avatar
+              initials={c?.initials ?? initialsOf(product.creator)}
+              tone={c?.tone ?? "violet"}
+              className="h-6 w-6 shrink-0 text-[10px]"
+            />
+            <span className="truncate text-xs font-medium text-muted-foreground">{c?.name ?? product.creator}</span>
+            {c?.verified && <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="Verified creator" />}
           </div>
         )}
 

@@ -11,6 +11,7 @@ export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter(Boolean);
+  const shortDescription = typeof raw.shortDescription === "string" ? raw.shortDescription.trim() : "";
   const sizeBytes = raw.fileSummary?.totalSizeBytes ?? 0;
   // `null`/missing stock means unlimited; 0 is a real sold-out state.
   const rawStock = raw.stock === null || raw.stock === undefined ? NaN : Number(raw.stock);
@@ -27,7 +28,9 @@ export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
     id: raw.id ? String(raw.id) : undefined,
     slug: String(raw.slug ?? ""),
     title: String(raw.title || "Untitled Product"),
-    subtitle: description.slice(0, 90),
+    subtitle: shortDescription || description.slice(0, 90),
+    shortDescription,
+    sellerId: raw.sellerId ? String(raw.sellerId) : raw.seller?.id ? String(raw.seller.id) : undefined,
     description: paragraphs,
     category: String(raw.category || ""),
     price: hasSale ? Number(raw.salePrice) : basePrice,

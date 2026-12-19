@@ -3,7 +3,15 @@
 import * as React from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowRight, Loader2, RotateCcw, SearchX, Sparkles, Wand2 } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Loader2,
+  RotateCcw,
+  SearchX,
+  Sparkles,
+  Wand2,
+} from "lucide-react";
 
 import { ProductThumb } from "@/components/product/ProductArt";
 import { RatingStars } from "@/components/product/RatingStars";
@@ -47,7 +55,13 @@ interface AiRecommendationResponse {
 type Status =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "done"; matches: Match[]; source: "ai" | "keyword" | "fallback"; query: string; summary: string }
+  | {
+      kind: "done";
+      matches: Match[];
+      source: "ai" | "keyword" | "fallback";
+      query: string;
+      summary: string;
+    }
   | { kind: "error"; message: string; retryable: boolean };
 
 function toMatches(data: AiRecommendationResponse | unknown[] | null): Match[] {
@@ -64,13 +78,20 @@ function toMatches(data: AiRecommendationResponse | unknown[] | null): Match[] {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as Record<string, unknown>;
     // Either a product with an optional `reason`, or { product, reason }.
-    const productRaw = (record.product && typeof record.product === "object" ? record.product : record) as Partial<ApiPublicProduct>;
+    const productRaw = (
+      record.product && typeof record.product === "object"
+        ? record.product
+        : record
+    ) as Partial<ApiPublicProduct>;
     if (!productRaw.slug) continue; // can't link to it, so it isn't shown
     const product = normalizeProduct(productRaw);
     const key = product.id ?? product.slug;
     if (seen.has(key)) continue;
     seen.add(key);
-    const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 160) : "";
+    const reason =
+      typeof record.reason === "string"
+        ? record.reason.trim().slice(0, 160)
+        : "";
     out.push({ product, reason });
   }
   return out.slice(0, RESULT_LIMIT);
@@ -78,16 +99,35 @@ function toMatches(data: AiRecommendationResponse | unknown[] | null): Match[] {
 
 function errorFor(err: unknown): { message: string; retryable: boolean } {
   if (err instanceof DOMException && err.name === "TimeoutError") {
-    return { message: "The AI finder took too long to answer. Please try again.", retryable: true };
+    return {
+      message: "The AI finder took too long to answer. Please try again.",
+      retryable: true,
+    };
   }
   if (err instanceof ApiError) {
     if (err.status === 429) {
-      return { message: "You're sending requests too quickly. Please wait a minute and try again.", retryable: true };
+      return {
+        message:
+          "You're sending requests too quickly. Please wait a minute and try again.",
+        retryable: true,
+      };
     }
-    if (err.status === 400) return { message: err.message || "Please rephrase your request.", retryable: false };
-    if (err.status === 404) return { message: "The AI finder isn't available on this server.", retryable: false };
+    if (err.status === 400)
+      return {
+        message: err.message || "Please rephrase your request.",
+        retryable: false,
+      };
+    if (err.status === 404)
+      return {
+        message: "The AI finder isn't available on this server.",
+        retryable: false,
+      };
   }
-  return { message: "We couldn't reach the AI finder right now. Please try again in a moment.", retryable: true };
+  return {
+    message:
+      "We couldn't reach the AI finder right now. Please try again in a moment.",
+    retryable: true,
+  };
 }
 
 export function AIAssetFinder() {
@@ -104,7 +144,9 @@ export function AIAssetFinder() {
   const run = async (value: string) => {
     const trimmed = value.trim().replace(/\s+/g, " ");
     if (trimmed.length < MIN_QUERY) {
-      setInputError(`Describe what you need in at least ${MIN_QUERY} characters.`);
+      setInputError(
+        `Describe what you need in at least ${MIN_QUERY} characters.`,
+      );
       return;
     }
     if (trimmed.length > MAX_QUERY) {
@@ -120,25 +162,45 @@ export function AIAssetFinder() {
     const controller = new AbortController();
     inflight.current = controller;
     const timeout = AbortSignal.timeout(CLIENT_TIMEOUT_MS);
-    const signal = AbortSignal.any ? AbortSignal.any([controller.signal, timeout]) : controller.signal;
+    const signal = AbortSignal.any
+      ? AbortSignal.any([controller.signal, timeout])
+      : controller.signal;
 
     setStatus({ kind: "loading" });
     try {
-      const params = new URLSearchParams({ query: trimmed, limit: String(RESULT_LIMIT) });
-      const res = await apiRequest<AiRecommendationResponse>(`/recommendations/ai?${params}`, { signal });
+      const params = new URLSearchParams({
+        query: trimmed,
+        limit: String(RESULT_LIMIT),
+      });
+      const res = await apiRequest<AiRecommendationResponse>(
+        `/recommendations/ai?${params}`,
+        { signal },
+      );
       if (controller.signal.aborted) return;
       const data = res.data ?? null;
-      const aiUsed = data?.aiUsed ?? (Boolean(data?.strategy) && data?.strategy !== "keyword" && !data?.fallbackUsed);
+      const aiUsed =
+        data?.aiUsed ??
+        (Boolean(data?.strategy) &&
+          data?.strategy !== "keyword" &&
+          !data?.fallbackUsed);
       setStatus({
         kind: "done",
         matches: toMatches(data),
         source: aiUsed ? "ai" : data?.fallbackUsed ? "fallback" : "keyword",
         query: trimmed,
-        summary: aiUsed && typeof data?.summary === "string" ? data.summary.trim().slice(0, 240) : "",
+        summary:
+          aiUsed && typeof data?.summary === "string"
+            ? data.summary.trim().slice(0, 240)
+            : "",
       });
     } catch (err) {
       if (controller.signal.aborted) return; // superseded by a newer request
-      setStatus({ kind: "error", ...errorFor(timeout.aborted ? new DOMException("timeout", "TimeoutError") : err) });
+      setStatus({
+        kind: "error",
+        ...errorFor(
+          timeout.aborted ? new DOMException("timeout", "TimeoutError") : err,
+        ),
+      });
     } finally {
       if (inflight.current === controller) inflight.current = null;
     }
@@ -170,8 +232,8 @@ export function AIAssetFinder() {
             Describe what you&apos;re building
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Our AI recommends matching PixelMart assets — UI kits, starters, and 3D packs picked
-            for your project.
+            Our AI recommends matching PixelMart assets — UI kits, starters, and
+            3D packs picked for your project.
           </p>
         </div>
 
@@ -200,7 +262,9 @@ export function AIAssetFinder() {
               placeholder="e.g. I'm building a fintech dashboard and need a Next.js admin template…"
               aria-label="Describe your project"
               aria-invalid={Boolean(inputError)}
-              aria-describedby={inputError ? "ai-finder-input-error" : undefined}
+              aria-describedby={
+                inputError ? "ai-finder-input-error" : undefined
+              }
               className="min-h-[64px] w-full resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
             />
             <button
@@ -208,12 +272,19 @@ export function AIAssetFinder() {
               disabled={loading || !prompt.trim()}
               className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground shadow-[0_8px_20px_-8px_hsl(var(--primary)/0.7)] transition-all hover:bg-primary/90 active:scale-[0.98] disabled:opacity-60 sm:self-end"
             >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
               {loading ? "Thinking…" : "Ask AI"}
             </button>
           </form>
           {inputError && (
-            <p id="ai-finder-input-error" className="mt-2 text-xs text-destructive">
+            <p
+              id="ai-finder-input-error"
+              className="mt-2 text-xs text-destructive"
+            >
               {inputError}
             </p>
           )}
@@ -233,7 +304,11 @@ export function AIAssetFinder() {
           </div>
 
           {/* Results */}
-          <div className="mt-5 min-h-[76px]" aria-live="polite" aria-busy={loading}>
+          <div
+            className="mt-5 min-h-[76px]"
+            aria-live="polite"
+            aria-busy={loading}
+          >
             <AnimatePresence mode="wait">
               {loading && (
                 <motion.div
@@ -249,7 +324,10 @@ export function AIAssetFinder() {
                   </p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {[0, 1, 2].map((i) => (
-                      <div key={i} className="flex items-center gap-3 rounded-xl border border-border/70 p-3">
+                      <div
+                        key={i}
+                        className="flex items-center gap-3 rounded-xl border border-border/70 p-3"
+                      >
                         <Skeleton className="h-12 w-12 shrink-0" />
                         <div className="flex-1 space-y-2">
                           <Skeleton className="h-3.5 w-4/5" />
@@ -272,9 +350,16 @@ export function AIAssetFinder() {
                 >
                   <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-mint">
                     <Sparkles className="h-3.5 w-3.5" />
-                    {status.matches.length} {status.matches.length === 1 ? "recommendation" : "recommendations"}
+                    {status.matches.length}{" "}
+                    {status.matches.length === 1
+                      ? "recommendation"
+                      : "recommendations"}
                   </p>
-                  {status.summary && <p className="text-sm text-muted-foreground">{status.summary}</p>}
+                  {status.summary && (
+                    <p className="text-sm text-muted-foreground">
+                      {status.summary}
+                    </p>
+                  )}
                   <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {status.matches.map(({ product, reason }) => (
                       <li key={product.id ?? product.slug} className="min-w-0">
@@ -283,7 +368,12 @@ export function AIAssetFinder() {
                           title={reason || product.title}
                           className="group flex items-center gap-3 rounded-xl border border-border/70 bg-background p-3 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card"
                         >
-                          <ProductThumb category={product.category} imageUrl={product.thumbnailUrl} alt={product.title} className="h-12 w-12 shrink-0" />
+                          <ProductThumb
+                            category={product.category}
+                            imageUrl={product.thumbnailUrl}
+                            alt={product.title}
+                            className="h-12 w-12 shrink-0"
+                          />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-semibold transition-colors group-hover:text-primary">
                               {product.title}
@@ -293,7 +383,9 @@ export function AIAssetFinder() {
                             </p>
                             <div className="mt-0.5 flex items-center gap-2">
                               <RatingStars rating={product.rating} size={11} />
-                              <span className="text-xs font-semibold">{formatPrice(product.price)}</span>
+                              <span className="text-xs font-semibold">
+                                {formatPrice(product.price)}
+                              </span>
                             </div>
                           </div>
                           <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
@@ -301,7 +393,9 @@ export function AIAssetFinder() {
                       </li>
                     ))}
                   </ul>
-                  <p className={cn("text-[11px] text-muted-foreground")}>{sourceNote}</p>
+                  <p className={cn("text-[11px] text-muted-foreground")}>
+                    {sourceNote}
+                  </p>
                 </motion.div>
               )}
 
@@ -315,8 +409,12 @@ export function AIAssetFinder() {
                 >
                   <SearchX className="h-5 w-5" aria-hidden />
                   <p>
-                    No approved products fit “{status.query}” yet. Try describing it differently, or{" "}
-                    <Link href={`/explore?q=${encodeURIComponent(status.query.slice(0, 120))}`} className="font-medium text-primary hover:underline">
+                    No approved products fit “{status.query}” yet. Try
+                    describing it differently, or{" "}
+                    <Link
+                      href={`/explore?q=${encodeURIComponent(status.query.slice(0, 120))}`}
+                      className="font-medium text-primary hover:underline"
+                    >
                       search the catalog
                     </Link>
                     .
@@ -356,8 +454,8 @@ export function AIAssetFinder() {
                   exit={{ opacity: 0, transition: { duration: 0.12 } }}
                   className="rounded-xl border border-dashed border-border px-4 py-5 text-center text-sm text-muted-foreground"
                 >
-                  Ask anything — “a portfolio template with dark mode”, “3D icons for a fintech
-                  app”…
+                  Ask anything — “a portfolio template with dark mode”, “3D
+                  icons for a fintech app”…
                 </motion.p>
               )}
             </AnimatePresence>

@@ -80,27 +80,31 @@ export function PurchaseCard({ product, creator }: { product: Product; creator?:
         </ul>
       </div>
 
-      {/* Creator */}
-      {creator && (
+      {/* Seller */}
+      {product.creator && (
         <div className="flex items-center gap-3 border-t border-border pt-4">
-          <Avatar initials={creator.initials} tone={creator.tone} className="h-11 w-11" />
+          <Avatar
+            initials={creator?.initials ?? product.creator.slice(0, 2).toUpperCase()}
+            tone={creator?.tone ?? "violet"}
+            className="h-11 w-11"
+          />
           <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted-foreground">Sold by</p>
             <p className="flex items-center gap-1 text-sm font-semibold">
-              <span className="truncate">{creator.name}</span>
-              {creator.verified && (
+              <span className="truncate">{product.creator}</span>
+              {creator?.verified && (
                 <BadgeCheck className="h-4 w-4 shrink-0 text-primary" aria-label="Verified" />
               )}
             </p>
-            <p className="text-xs text-muted-foreground">
-              {formatCompact(creator.sales)} sales · {creator.products} products
-            </p>
           </div>
-          <Link
-            href={`/explore?q=${encodeURIComponent(creator.name)}`}
-            className="text-xs font-semibold text-primary hover:underline"
-          >
-            Store
-          </Link>
+          {product.sellerId && (
+            <Link
+              href={`/sellers/${product.sellerId}`}
+              className="text-xs font-semibold text-primary hover:underline"
+            >
+              View profile
+            </Link>
+          )}
         </div>
       )}
 

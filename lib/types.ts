@@ -49,6 +49,10 @@ export interface Product {
   originalPrice?: number;
   /** Units available in the catalog, when reported by the API. */
   stock?: number;
+  /** Seller account id, for the public seller profile link. */
+  sellerId?: string;
+  /** Seller-written one-line summary ('' when none). */
+  shortDescription?: string;
   /** Real product image URLs from the backend catalog. */
   thumbnailUrl?: string;
   galleryUrls?: string[];
@@ -170,6 +174,7 @@ export interface ApiPublicProduct {
   title: string;
   slug: string;
   description: string;
+  shortDescription?: string;
   category: string;
   tags: string[];
   price: number;
