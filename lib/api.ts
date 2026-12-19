@@ -267,6 +267,14 @@ export interface CategoryCard {
   icon: string;
   /** Approved products in this category (maintained by the backend). */
   productCount: number;
+  /** Thumbnail of the category's most popular product ('' when it has none). */
+  imageUrl?: string;
+}
+
+/** The category's most popular product that has an image, or ''. */
+export async function getCategoryImage(slug: string): Promise<string> {
+  const result = await getProducts({ category: slug, sort: "best-selling", limit: 4 });
+  return result.ok ? (result.data.items.find((p) => p.thumbnailUrl)?.thumbnailUrl ?? "") : "";
 }
 
 /**

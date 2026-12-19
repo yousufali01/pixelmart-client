@@ -2,10 +2,11 @@ import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 
 import { CategoryIcon } from "@/components/product/CategoryIcon";
+import { ProductArt } from "@/components/product/ProductArt";
 import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
 import { Button } from "@/components/ui/button";
-import { getCategoryCards, type CategoryCard } from "@/lib/api";
+import { getCategoryCards, getCategoryImage, type CategoryCard } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const MAX_CARDS = 6;
@@ -34,6 +35,8 @@ export async function CategoryGrid() {
   const cards: (Omit<CategoryCard, "productCount"> & { productCount: number | null })[] = result.ok
     ? [...result.data].sort((a, b) => b.productCount - a.productCount).slice(0, MAX_CARDS)
     : [];
+  // Real product imagery for just the cards on screen.
+  const images = await Promise.all(cards.map((c) => getCategoryImage(c.slug)));
 
   return (
     <MotionSection className="mx-auto w-full max-w-7xl px-4 sm:px-6">
@@ -91,6 +94,14 @@ export async function CategoryGrid() {
                 <span
                   aria-hidden
                   className="pointer-events-none absolute inset-0 opacity-[0.35] [background-image:radial-gradient(hsl(var(--border))_1px,transparent_1px)] [background-size:18px_18px] [mask-image:linear-gradient(to_bottom_left,black,transparent_65%)]"
+                />
+
+                <ProductArt
+                  category={category.slug}
+                  imageUrl={images[i]}
+                  alt={`${category.name} preview`}
+                  shape="block"
+                  className="relative mb-5 aspect-[16/9]"
                 />
 
                 <div className="relative flex items-start justify-between gap-4">

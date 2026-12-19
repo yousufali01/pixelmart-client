@@ -23,6 +23,8 @@ function initials(name: string): string {
 export function CreatorsSection() {
   const [creators, setCreators] = React.useState<FeaturedCreator[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  // creator id → thumbnail of one of their products, used when they have no logo
+  const [covers, setCovers] = React.useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = React.useState(0);
 
   React.useEffect(() => {
@@ -35,6 +37,21 @@ export function CreatorsSection() {
         const res = await apiRequest<FeaturedCreator[]>(`/creators?limit=${LIMIT}`);
         const list = Array.isArray(res.data) ? res.data : [];
         if (active) setCreators(list);
+        const found = await Promise.all(
+          list
+            .filter((c) => !c.logoUrl && c.productCount > 0)
+            .map(async (c) => {
+              try {
+                const r = await apiRequest<{ thumbnailUrl?: string }[]>(
+                  `/products?seller=${encodeURIComponent(c.id)}&sort=best-selling&limit=4`
+                );
+                return [c.id, r.data?.find((p) => p.thumbnailUrl)?.thumbnailUrl ?? ""] as const;
+              } catch {
+                return [c.id, ""] as const; // the initials stay
+              }
+            })
+        );
+        if (active) setCovers(Object.fromEntries(found));
       } catch (err) {
         if (active) {
           setError(err instanceof Error ? err.message : "Failed to load creators");
@@ -107,19 +124,20 @@ export function CreatorsSection() {
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {creators.map((creator, i) => {
             const shopName = creator.shopName || "PixelMart Creator";
+            const image = creator.logoUrl || covers[creator.id];
             return (
               <MotionSection key={creator.id} as="div" delay={i * 0.05} y={14} className="h-full">
                 <Link
-                  href={`/explore?q=${encodeURIComponent(shopName)}`}
+                  href={`/sellers/${creator.id}`}
                   className="group flex h-full flex-col rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="flex items-start gap-4">
-                    {creator.logoUrl ? (
+                    {image ? (
                       <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-border/70 bg-secondary">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={creator.logoUrl}
-                          alt={`${shopName} logo`}
+                          src={image}
+                          alt={creator.logoUrl ? `${shopName} logo` : `Product by ${shopName}`}
                           loading="lazy"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
