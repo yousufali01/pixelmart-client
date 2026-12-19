@@ -40,15 +40,16 @@ export function RevenueChart({
             No chart activity yet.
           </div>
         ) : (
-          <div className="flex h-52 items-end gap-2 pt-6 sm:gap-3">
+          <div className={`flex h-52 items-end pt-6 ${data.length > 8 ? "gap-1 sm:gap-1.5" : "gap-2 sm:gap-3"}`}>
             {data.map((point) => {
-              const pct = Math.max(6, Math.round((point.value / max) * 100));
+              // A month with no sales draws no bar, so it never looks like revenue.
+              const pct = point.value > 0 ? Math.max(6, Math.round((point.value / max) * 100)) : 0;
               const formatted =
                 valueType === "currency" ? formatMoney(point.value) : String(point.value);
               return (
                 <div
                   key={point.label}
-                  className="group flex flex-1 flex-col items-center gap-2"
+                  className="group flex min-w-0 flex-1 flex-col items-center gap-2"
                 >
                   <div className="relative flex h-40 w-full items-end justify-center rounded-lg bg-muted/40 p-1">
                     <div
