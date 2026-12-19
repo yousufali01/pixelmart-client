@@ -53,6 +53,14 @@ function productStatus(row: RecordItem): string {
   return status === "PENDING" ? "PENDING_REVIEW" : status;
 }
 
+/** Order statuses that count as a sale (GET /seller/orders → order.status). */
+const SOLD_ORDER_STATUSES = ["PAID", "FULFILLED", "PARTIALLY_REFUNDED"];
+
+/** The seller's own share of an order: GET /seller/orders returns `sellerGross` for their items only. */
+function sellerGross(order: RecordItem): number {
+  return Number(order.sellerGross ?? order.total ?? 0);
+}
+
 export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("overview");
@@ -144,18 +152,18 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   const completedOrders = React.useMemo(
     () =>
       orders.filter((o) =>
-        ["COMPLETED", "PAID", "SUCCEEDED"].includes(String(o.status ?? "").toUpperCase())
+        SOLD_ORDER_STATUSES.includes(String(o.status ?? "").toUpperCase())
       ),
     [orders]
   );
 
   const grossRevenue = completedOrders.reduce(
-    (sum, o) => sum + Number(o.totalAmount ?? o.amount ?? o.price ?? 0),
+    (sum, o) => sum + sellerGross(o),
     0
   );
   const netEarnings = completedOrders.reduce((sum, o) => {
-    const gross = Number(o.totalAmount ?? o.amount ?? o.price ?? 0);
-    const sellerShare = o.sellerEarning != null ? Number(o.sellerEarning) : gross * 0.9;
+    const gross = sellerGross(o);
+    const sellerShare = o.sellerNet != null ? Number(o.sellerNet) : gross * 0.9;
     return sum + sellerShare;
   }, 0);
 
@@ -170,7 +178,7 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       const label = Number.isNaN(d.getTime())
         ? "Recent"
         : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-      const val = Number(o.totalAmount ?? o.amount ?? o.price ?? 0);
+      const val = sellerGross(o);
       buckets.set(label, (buckets.get(label) ?? 0) + val);
     }
     return Array.from(buckets.entries())
@@ -336,7 +344,7 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       header: "Gross",
       render: (row) => (
         <span className="font-semibold">
-          {formatMoney(row.totalAmount ?? row.amount ?? row.price)}
+          {formatMoney(sellerGross(row))}
         </span>
       ),
     },
@@ -367,13 +375,13 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
     {
       key: "gross",
       header: "Gross Sale",
-      render: (row) => formatMoney(row.totalAmount ?? row.amount ?? row.price),
+      render: (row) => formatMoney(sellerGross(row)),
     },
     {
       key: "commission",
       header: "Platform Fee (10%)",
       render: (row) => {
-        const gross = Number(row.totalAmount ?? row.amount ?? row.price ?? 0);
+        const gross = sellerGross(row);
         const fee = row.platformFee != null ? Number(row.platformFee) : gross * 0.1;
         return <span className="text-muted-foreground">{formatMoney(fee)}</span>;
       },
@@ -382,15 +390,15 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
       key: "net",
       header: "Your Net (90%)",
       render: (row) => {
-        const gross = Number(row.totalAmount ?? row.amount ?? row.price ?? 0);
-        const net = row.sellerEarning != null ? Number(row.sellerEarning) : gross * 0.9;
+        const gross = sellerGross(row);
+        const net = row.sellerNet != null ? Number(row.sellerNet) : gross * 0.9;
         return <span className="font-semibold text-mint">{formatMoney(net)}</span>;
       },
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "COMPLETED")} />,
+      render: (row) => <StatusBadge status={String(row.status ?? "PENDING")} />,
     },
     {
       key: "date",

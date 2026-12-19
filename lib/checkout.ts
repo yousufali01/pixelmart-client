@@ -67,7 +67,16 @@ export function markCartCleared(sessionId: string) {
 
 /* ------------------------------------------------------------ verification */
 
-export type CheckoutState = "paid" | "pending" | "failed" | "expired" | "cancelled" | "refunded" | "unknown";
+export type CheckoutState =
+  | "paid"
+  /** The order is paid, but by a different checkout; this one was refunded or never charged. */
+  | "already_paid"
+  | "pending"
+  | "failed"
+  | "expired"
+  | "cancelled"
+  | "refunded"
+  | "unknown";
 
 export interface CheckoutVerification {
   state: CheckoutState;
@@ -108,8 +117,12 @@ function fromOrder(order: RecordItem | null, payment: RecordItem | null, extra: 
   const items = Array.isArray(order?.items) ? (order?.items as RecordItem[]) : Array.isArray(extra.items) ? (extra.items as RecordItem[]) : [];
   const paymentStatus = str(extra.paymentStatus ?? payment?.status);
   const orderStatus = str(extra.orderStatus ?? order?.status);
+  let state = resolveCheckoutState(paymentStatus, orderStatus, extra.checkoutExpiresAt);
+  const orderPaid = ["paid", "fulfilled", "partially_refunded"].includes(orderStatus.toLowerCase());
+  // GET /payments/session/:id says whether *this* session paid the order.
+  if (extra.paidThisOrder === false && orderPaid) state = "already_paid";
   return {
-    state: resolveCheckoutState(paymentStatus, orderStatus, extra.checkoutExpiresAt),
+    state,
     orderId: str(extra.orderId ?? order?.id ?? payment?.orderId),
     orderNumber: str(extra.orderNumber ?? order?.orderNumber),
     paymentStatus,

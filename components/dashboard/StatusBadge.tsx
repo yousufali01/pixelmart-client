@@ -5,6 +5,7 @@ const STATUS_VARIANTS: Record<string, BadgeProps["variant"]> = {
   ACTIVE: "mint",
   COMPLETED: "mint",
   PAID: "mint",
+  FULFILLED: "mint",
   SUCCEEDED: "mint",
   PUBLISHED: "mint",
   VERIFIED: "mint",

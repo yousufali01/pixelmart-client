@@ -429,7 +429,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const gmv =
     overview?.totalRevenue ??
     overview?.gmv ??
-    orders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.amount ?? 0), 0);
+    orders.reduce((sum, o) => sum + Number(o.total ?? o.totalAmount ?? o.amount ?? 0), 0);
   const totalUsers = overview?.totalUsers ?? users.length;
   const totalProducts =
     overview?.totalProducts ??
@@ -446,7 +446,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       const label = Number.isNaN(d.getTime())
         ? "Recent"
         : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-      const val = Number(o.totalAmount ?? o.amount ?? 0);
+      const val = Number(o.total ?? o.totalAmount ?? o.amount ?? 0);
       buckets.set(label, (buckets.get(label) ?? 0) + val);
     }
     return Array.from(buckets.entries())
@@ -749,7 +749,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     {
       key: "amount",
       header: "Amount",
-      render: (row) => <span className="font-semibold">{formatMoney(row.totalAmount ?? row.amount)}</span>,
+      render: (row) => <span className="font-semibold">{formatMoney(row.total ?? row.totalAmount ?? row.amount)}</span>,
     },
     {
       key: "status",

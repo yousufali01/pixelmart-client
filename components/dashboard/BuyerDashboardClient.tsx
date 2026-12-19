@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,6 +10,7 @@ import {
   Download,
   Eye,
   KeyRound,
+  Package,
   Loader2,
   MessageSquare,
   Pencil,
@@ -30,7 +33,6 @@ import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import {
   ApiError,
-  apiGetFirst,
   apiRequest,
   extractArray,
   formatDate,
@@ -65,9 +67,76 @@ type DownloadState = { status: "loading" } | { status: "started"; fileName: stri
 
 const fileKey = (orderId: string, itemId: string, fileIndex: number) => `${orderId}:${itemId}:${fileIndex}`;
 
+/** GET /orders → `total` (what the buyer was charged; the backend has no coupons, so it equals `subtotal`). */
 function orderTotal(order: RecordItem): unknown {
-  return order.total ?? order.totalAmount ?? order.amount ?? order.price;
+  return order.total;
 }
+
+/** Order statuses that mean the buyer actually paid (backend Order.status). */
+const PAID_ORDER_STATUSES = ["paid", "fulfilled", "partially_refunded"];
+/** Orders the backend accepts as proof of purchase for a review (reviewService.REVIEWABLE_ORDER_STATUSES). */
+const REVIEWABLE_ORDER_STATUSES = ["paid", "fulfilled", "partially_refunded"];
+
+const statusOf = (row: RecordItem | null | undefined) => String(row?.status ?? "").toLowerCase();
+
+/** A product the buyer bought in one paid order. */
+interface Purchase {
+  key: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: string;
+  itemId: string;
+  productId: string;
+  title: string;
+  slug: string;
+  lineTotal: number;
+  purchasedAt: unknown;
+}
+
+/** Maps GET /dashboard/buyer `recentPurchases` / `reviewablePurchases` entries. */
+function toPurchase(row: RecordItem): Purchase {
+  const orderId = String(row.orderId ?? "");
+  const productId = String(row.productId ?? "");
+  return {
+    key: `${orderId}:${String(row.itemId ?? productId)}`,
+    orderId,
+    orderNumber: String(row.orderNumber ?? orderId),
+    orderStatus: String(row.orderStatus ?? "paid").toLowerCase(),
+    itemId: String(row.itemId ?? ""),
+    productId,
+    title: String(row.title ?? "Digital product"),
+    slug: String(row.slug ?? ""),
+    lineTotal: Number(row.lineTotal ?? row.unitPrice ?? 0),
+    purchasedAt: row.purchasedAt,
+  };
+}
+
+function purchasesOf(orders: RecordItem[]): Purchase[] {
+  const out: Purchase[] = [];
+  for (const order of orders) {
+    if (!PAID_ORDER_STATUSES.includes(statusOf(order))) continue;
+    for (const item of orderItems(order)) {
+      if (String(item.status ?? "").toLowerCase() === "refunded") continue;
+      const orderId = getId(order);
+      const itemId = String(item.id ?? item._id ?? "");
+      out.push({
+        key: `${orderId}:${itemId}`,
+        orderId,
+        orderNumber: String(order.orderNumber ?? orderId),
+        orderStatus: statusOf(order),
+        itemId,
+        productId: String(item.productId ?? ""),
+        title: String(item.title ?? "Digital product"),
+        slug: String(item.slug ?? ""),
+        lineTotal: Number(item.lineTotal ?? item.unitPrice ?? 0),
+        purchasedAt: order.paidAt ?? order.createdAt,
+      });
+    }
+  }
+  return out.sort((a, b) => new Date(String(b.purchasedAt)).getTime() - new Date(String(a.purchasedAt)).getTime());
+}
+
+const MIN_REVIEW_COMMENT = 10;
 
 function orderItems(order: RecordItem): RecordItem[] {
   return Array.isArray(order.items) ? (order.items as RecordItem[]) : [];
@@ -75,6 +144,11 @@ function orderItems(order: RecordItem): RecordItem[] {
 
 export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps) {
   const { toast } = useToast();
+  const router = useRouter();
+
+  // Aggregated stats (GET /dashboard/buyer, MongoDB aggregation)
+  const [stats, setStats] = React.useState<RecordItem | null>(null);
+  const [statsLoading, setStatsLoading] = React.useState(true);
   const [activeTab, setActiveTab] = React.useState("orders");
 
   // Orders & Purchases
@@ -99,7 +173,10 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   const [reviewsError, setReviewsError] = React.useState<string | null>(null);
   const [reviewModalOpen, setReviewModalOpen] = React.useState(false);
   const [editingReview, setEditingReview] = React.useState<RecordItem | null>(null);
-  const [reviewProductId, setReviewProductId] = React.useState("");
+  const [reviewTarget, setReviewTarget] = React.useState("");
+  const [deletingReview, setDeletingReview] = React.useState<RecordItem | null>(null);
+  const [reviewDeleteBusy, setReviewDeleteBusy] = React.useState(false);
+  const [reviewDeleteError, setReviewDeleteError] = React.useState<string | null>(null);
   const [reviewRating, setReviewRating] = React.useState("5");
   const [reviewTitle, setReviewTitle] = React.useState("");
   const [reviewComment, setReviewComment] = React.useState("");
@@ -109,6 +186,10 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   // Profile
   const [profileName, setProfileName] = React.useState(initialUser.name);
   const [profileEmail, setProfileEmail] = React.useState(initialUser.email);
+  const [profileImage, setProfileImage] = React.useState("");
+  const [profileMeta, setProfileMeta] = React.useState<{ role: string; createdAt: unknown; emailVerified: boolean } | null>(
+    null
+  );
   const [profileMsg, setProfileMsg] = React.useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
@@ -156,12 +237,25 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     setReviewsLoading(true);
     setReviewsError(null);
     try {
-      const res = await apiGetFirst<unknown>(["/reviews/my", "/reviews"]);
+      const res = await apiRequest<unknown>("/reviews/mine?limit=50");
       setReviews(extractArray(res.data));
     } catch (err) {
       setReviewsError(err instanceof Error ? err.message : "Failed to load reviews.");
     } finally {
       setReviewsLoading(false);
+    }
+  }, []);
+
+  const loadStats = React.useCallback(async () => {
+    setStatsLoading(true);
+    try {
+      const res = await apiRequest<RecordItem>("/dashboard/buyer");
+      setStats(res.data ?? null);
+    } catch {
+      // Cards fall back to totals computed from the buyer's own orders.
+      setStats(null);
+    } finally {
+      setStatsLoading(false);
     }
   }, []);
 
@@ -171,28 +265,66 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       const u = (res.data?.user as RecordItem | undefined) ?? res.data;
       if (u?.name) setProfileName(String(u.name));
       if (u?.email) setProfileEmail(String(u.email));
+      setProfileImage(u?.image ? String(u.image) : "");
+      setProfileMeta({ role: String(u?.role ?? initialUser.role), createdAt: u?.createdAt, emailVerified: Boolean(u?.emailVerified) });
     } catch {
-      // Keep initial server session values if /auth/me is minimal
+      // Keep the session values the page was rendered with.
     }
-  }, []);
+  }, [initialUser.role]);
 
   React.useEffect(() => {
     void loadOrders();
     void loadDownloads();
     void loadReviews();
     void loadProfile();
-  }, [loadOrders, loadDownloads, loadReviews, loadProfile]);
+    void loadStats();
+  }, [loadOrders, loadDownloads, loadReviews, loadProfile, loadStats]);
 
-  const totalSpent = orders.reduce((sum, o) => {
-    // Only money actually paid: pending, failed, cancelled and refunded orders don't count.
-    const status = String(o.status ?? "").toUpperCase();
-    if (!["PAID", "COMPLETED", "SUCCEEDED", "FULFILLED", "PARTIALLY_REFUNDED"].includes(status)) return sum;
-    return sum + Number(orderTotal(o) ?? 0);
-  }, 0);
+  // Fallbacks from the buyer's own orders, used only if GET /dashboard/buyer is unavailable.
+  const paidOrders = orders.filter((o) => PAID_ORDER_STATUSES.includes(statusOf(o)));
+  const totalPurchases = stats ? Number(stats.totalPurchases ?? stats.ordersCount ?? 0) : paidOrders.length;
+  const totalOrdersPlaced = stats ? Number(stats.totalOrdersAll ?? orders.length) : orders.length;
+  const totalSpent = stats
+    ? Number(stats.totalSpent ?? 0)
+    : paidOrders.reduce((sum, o) => sum + Number(orderTotal(o) ?? 0), 0);
+  const reviewsCount = stats ? Number(stats.reviewsCount ?? reviews.length) : reviews.length;
 
-  const completedPurchases = orders.filter((o) =>
-    ["COMPLETED", "PAID", "SUCCEEDED"].includes(String(o.status ?? "").toUpperCase())
-  ).length;
+  // Each library row carries the server's own `downloadable` decision.
+  const libraryDownloadable = new Set(
+    downloads.filter((d) => availabilityOf(d).state === "available").map((d) => d.productId)
+  ).size;
+  const downloadableProducts =
+    stats?.downloadableProductsCount != null ? Number(stats.downloadableProductsCount) : libraryDownloadable;
+
+  const purchases = React.useMemo(() => purchasesOf(orders), [orders]);
+  const recentPurchases = React.useMemo(
+    () =>
+      Array.isArray(stats?.recentPurchases)
+        ? (stats.recentPurchases as RecordItem[]).map(toPurchase)
+        : purchases.slice(0, 5),
+    [stats, purchases]
+  );
+
+  const reviewedKeys = React.useMemo(
+    () => new Set(reviews.map((r) => `${String(r.orderId ?? "")}:${String(r.productId ?? "")}`)),
+    [reviews]
+  );
+  /** Purchases the backend will accept a new review for: paid order, not reviewed yet. */
+  const reviewablePurchases = React.useMemo(() => {
+    // Prefer the server's list (it knows refunds); drop anything reviewed since it loaded.
+    if (Array.isArray(stats?.reviewablePurchases)) {
+      return (stats.reviewablePurchases as RecordItem[])
+        .map(toPurchase)
+        .filter((p) => !reviewedKeys.has(`${p.orderId}:${p.productId}`));
+    }
+    const seen = new Set<string>();
+    return purchases.filter((p) => {
+      const key = `${p.orderId}:${p.productId}`;
+      if (!REVIEWABLE_ORDER_STATUSES.includes(p.orderStatus) || reviewedKeys.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [stats, purchases, reviewedKeys]);
 
   /** Downloads one file of one order item; only that file's button shows a spinner or error. */
   const handleDownload = async (orderId: string, itemId: string, fileIndex: number) => {
@@ -265,8 +397,13 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   /** Opens an order and loads its payment record (status, decline reason, refunds). */
   const openOrder = (order: RecordItem) => {
     setSelectedOrder(order);
-    setOrderPayment(null);
     setPayError(null);
+    // GET /orders attaches the latest payment as `transaction`; fetch it only if missing.
+    if (order.transaction !== undefined) {
+      setOrderPayment((order.transaction as RecordItem | null) ?? null);
+      return;
+    }
+    setOrderPayment(null);
     const paymentId = String(order.paymentId ?? "");
     if (!paymentId) return;
     setOrderPaymentLoading(true);
@@ -294,9 +431,9 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     }
   };
 
-  const openNewReview = () => {
+  const openNewReview = (target?: Purchase) => {
     setEditingReview(null);
-    setReviewProductId("");
+    setReviewTarget(target ? `${target.orderId}:${target.productId}` : (reviewablePurchases[0] ? `${reviewablePurchases[0].orderId}:${reviewablePurchases[0].productId}` : ""));
     setReviewRating("5");
     setReviewTitle("");
     setReviewComment("");
@@ -306,9 +443,6 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
 
   const openEditReview = (rev: RecordItem) => {
     setEditingReview(rev);
-    setReviewProductId(
-      String(rev.productId ?? (rev.product as RecordItem | undefined)?._id ?? "")
-    );
     setReviewRating(String(rev.rating ?? 5));
     setReviewTitle(String(rev.title ?? ""));
     setReviewComment(String(rev.comment ?? rev.body ?? ""));
@@ -320,16 +454,25 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     e.preventDefault();
     setReviewFormError(null);
     const ratingNum = Number(reviewRating);
-    if (!editingReview && !reviewProductId.trim()) {
-      setReviewFormError("Product ID is required.");
+    const [targetOrderId, targetProductId] = reviewTarget.split(":");
+    if (!editingReview && (!targetOrderId || !targetProductId)) {
+      setReviewFormError("Choose a purchased product to review.");
       return;
     }
-    if (ratingNum < 1 || ratingNum > 5) {
+    if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
       setReviewFormError("Rating must be between 1 and 5.");
       return;
     }
-    if (reviewComment.trim().length < 5) {
-      setReviewFormError("Please write at least 5 characters.");
+    if (reviewTitle.trim().length > 120) {
+      setReviewFormError("Headline must be at most 120 characters.");
+      return;
+    }
+    if (reviewComment.trim().length < MIN_REVIEW_COMMENT) {
+      setReviewFormError(`Review comment must be at least ${MIN_REVIEW_COMMENT} characters.`);
+      return;
+    }
+    if (reviewComment.trim().length > 2000) {
+      setReviewFormError("Review comment must be at most 2000 characters.");
       return;
     }
 
@@ -345,10 +488,11 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
           }),
         });
       } else {
-        await apiRequest("/reviews", {
+        // Verified purchase: the backend checks this order is paid and belongs to the buyer.
+        await apiRequest(`/products/${encodeURIComponent(targetProductId)}/reviews`, {
           method: "POST",
           body: JSON.stringify({
-            productId: reviewProductId.trim(),
+            orderId: targetOrderId,
             rating: ratingNum,
             title: reviewTitle.trim(),
             comment: reviewComment.trim(),
@@ -356,7 +500,8 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
         });
       }
       setReviewModalOpen(false);
-      await loadReviews();
+      toast.success(editingReview ? "Review updated" : "Review published", "Thanks for sharing your feedback.");
+      await Promise.all([loadReviews(), loadStats()]);
     } catch (err) {
       setReviewFormError(err instanceof Error ? err.message : "Failed to save review.");
     } finally {
@@ -364,35 +509,54 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     }
   };
 
-  const handleDeleteReview = async (id: string) => {
+  const handleDeleteReview = async () => {
+    if (!deletingReview) return;
+    setReviewDeleteBusy(true);
+    setReviewDeleteError(null);
     try {
-      await apiRequest(`/reviews/${id}`, { method: "DELETE" });
-      await loadReviews();
+      await apiRequest(`/reviews/${encodeURIComponent(getId(deletingReview))}`, { method: "DELETE" });
+      setDeletingReview(null);
+      toast.success("Review deleted", "Your review was removed.");
+      await Promise.all([loadReviews(), loadStats()]);
     } catch (err) {
-      setReviewsError(err instanceof Error ? err.message : "Failed to delete review.");
+      setReviewDeleteError(err instanceof Error ? err.message : "Failed to delete review.");
+    } finally {
+      setReviewDeleteBusy(false);
     }
   };
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMsg(null);
-    if (profileName.trim().length < 2) {
-      setProfileMsg({ type: "err", text: "Name must be at least 2 characters." });
+    const name = profileName.trim();
+    const image = profileImage.trim();
+    if (name.length < 2 || name.length > 80) {
+      setProfileMsg({ type: "err", text: "Name must be between 2 and 80 characters." });
+      return;
+    }
+    if (image && !/^https?:\/\/\S+$/i.test(image)) {
+      setProfileMsg({ type: "err", text: "Avatar must be a full http(s) image URL, or left empty." });
       return;
     }
     setProfileSaving(true);
     try {
-      const res = await authClient.updateUser({ name: profileName.trim() });
-      if (res.error) {
-        const msg = res.error.message || "Update failed.";
-        setProfileMsg({ type: "err", text: msg });
-        toast.error("Profile update failed", msg);
-      } else {
-        setProfileMsg({ type: "ok", text: "Profile updated successfully." });
-        toast.success("Profile updated", "Your display name has been saved.");
-      }
-    } catch {
-      setProfileMsg({ type: "err", text: "Could not update profile." });
+      // PATCH /auth/me accepts { name, image }; an empty image removes the avatar.
+      const res = await apiRequest<RecordItem>("/auth/me", {
+        method: "PATCH",
+        body: JSON.stringify({ name, image }),
+      });
+      const u = res.data ?? {};
+      setProfileName(String(u.name ?? name));
+      setProfileImage(u.image ? String(u.image) : "");
+      setProfileMsg({ type: "ok", text: "Profile updated successfully." });
+      toast.success("Profile updated", "Your profile has been saved.");
+      // Make useSession() refetch so the header shows the new name and avatar.
+      authClient.$store.notify("$sessionSignal");
+      router.refresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not update profile.";
+      setProfileMsg({ type: "err", text: msg });
+      toast.error("Profile update failed", msg);
     } finally {
       setProfileSaving(false);
     }
@@ -482,6 +646,11 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
         return (
           <div className="space-y-1">
             <StatusBadge status={String(row.status ?? "PENDING")} />
+            {Boolean((row.transaction as RecordItem | null | undefined)?.status) && (
+              <p className="text-[11px] text-muted-foreground">
+                Payment: {String((row.transaction as RecordItem).status).replace(/_/g, " ")}
+              </p>
+            )}
             <p
               className={`text-[11px] ${
                 access.tone === "ok" ? "text-mint" : access.tone === "off" ? "text-destructive" : "text-muted-foreground"
@@ -631,7 +800,14 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       header: "Product",
       render: (row) => {
         const prod = row.product as RecordItem | undefined;
-        return <span className="font-medium">{String(prod?.title ?? row.productTitle ?? row.productId ?? "Product")}</span>;
+        const title = String(prod?.title ?? "Product");
+        return prod?.slug ? (
+          <Link href={`/product/${String(prod.slug)}`} className="font-medium hover:text-primary">
+            {title}
+          </Link>
+        ) : (
+          <span className="font-medium">{title}</span>
+        );
       },
     },
     {
@@ -640,23 +816,33 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       render: (row) => (
         <span className="inline-flex items-center gap-1 font-semibold text-amber-500">
           <Star className="h-3.5 w-3.5 fill-current" />
-          {String(row.rating ?? 5)}
+          {String(row.rating ?? "—")}
         </span>
       ),
     },
     {
       key: "comment",
       header: "Review",
-      render: (row) => (
-        <p className="max-w-xs truncate text-xs text-muted-foreground">
-          {String(row.comment ?? row.body ?? row.title ?? "—")}
-        </p>
-      ),
+      render: (row) => {
+        const reply = row.reply as RecordItem | null | undefined;
+        return (
+          <div className="max-w-xs space-y-1">
+            {Boolean(row.title) && <p className="truncate text-xs font-medium">{String(row.title)}</p>}
+            <p className="line-clamp-2 text-xs text-muted-foreground">{String(row.comment ?? "—")}</p>
+            {reply?.text ? (
+              <p className="line-clamp-2 border-l-2 border-primary/40 pl-2 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground">Seller reply:</span> {String(reply.text)}
+              </p>
+            ) : null}
+            <p className="text-[11px] text-muted-foreground">{formatDate(row.updatedAt ?? row.createdAt)}</p>
+          </div>
+        );
+      },
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "VISIBLE")} />,
+      render: (row) => <StatusBadge status={String(row.status ?? "PUBLISHED")} />,
     },
     {
       key: "actions",
@@ -664,14 +850,24 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       className: "text-right",
       render: (row) => (
         <div className="flex justify-end gap-1">
-          <Button variant="ghost" size="icon" onClick={() => openEditReview(row)} aria-label="Edit review">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEditReview(row)}
+            disabled={row.canEdit === false}
+            title={row.canEdit === false ? "This purchase was refunded, so the review can only be deleted." : undefined}
+            aria-label="Edit review"
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
             className="text-destructive hover:text-destructive"
-            onClick={() => handleDeleteReview(getId(row))}
+            onClick={() => {
+              setReviewDeleteError(null);
+              setDeletingReview(row);
+            }}
             aria-label="Delete review"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -695,36 +891,104 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       {/* KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          title="Total Orders"
-          value={orders.length}
-          subtitle="All-time orders"
+          title="Total Purchases"
+          value={totalPurchases}
+          subtitle={`Paid · ${totalOrdersPlaced} orders placed`}
           icon={ShoppingBag}
-          loading={ordersLoading}
-        />
-        <StatCard
-          title="Completed Purchases"
-          value={completedPurchases}
-          subtitle="Verified access"
-          icon={CheckCircle2}
-          tone="mint"
-          loading={ordersLoading}
+          loading={statsLoading || ordersLoading}
         />
         <StatCard
           title="Total Spent"
           value={formatMoney(totalSpent)}
-          subtitle="Net completed spend"
+          subtitle="Paid orders only"
+          icon={CheckCircle2}
+          tone="mint"
+          loading={statsLoading || ordersLoading}
+        />
+        <StatCard
+          title="Downloadable Products"
+          value={downloadableProducts}
+          subtitle="Ready in your library"
           icon={Download}
           tone="navy"
-          loading={ordersLoading}
+          loading={downloadsLoading}
         />
         <StatCard
           title="My Reviews"
-          value={reviews.length}
+          value={reviewsCount}
           subtitle="Submitted feedback"
           icon={Star}
-          loading={reviewsLoading}
+          loading={statsLoading || reviewsLoading}
         />
       </div>
+
+      {/* Recently purchased */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Package className="h-4 w-4 text-primary" />
+            Recently Purchased
+          </CardTitle>
+          <CardDescription>Your latest paid products.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {ordersLoading ? (
+            <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading purchases…
+            </div>
+          ) : recentPurchases.length === 0 ? (
+            <p className="py-4 text-sm text-muted-foreground">
+              No paid purchases yet.{" "}
+              <Link href="/explore" className="font-medium text-primary hover:underline">
+                Explore products
+              </Link>
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {recentPurchases.map((p) => {
+                const reviewable = reviewablePurchases.some(
+                  (r) => r.orderId === p.orderId && r.productId === p.productId
+                );
+                const reviewed = reviewedKeys.has(`${p.orderId}:${p.productId}`);
+                return (
+                  <li key={p.key} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      {p.slug ? (
+                        <Link href={`/product/${p.slug}`} className="truncate font-medium hover:text-primary">
+                          {p.title}
+                        </Link>
+                      ) : (
+                        <span className="truncate font-medium">{p.title}</span>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {formatMoney(p.lineTotal)} · {formatDate(p.purchasedAt)} · #{p.orderNumber.slice(-8)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-1.5">
+                      <Button size="sm" variant="outline" onClick={() => setActiveTab("downloads")}>
+                        <Download className="h-3.5 w-3.5" />
+                        Download
+                      </Button>
+                      {reviewable ? (
+                        <Button size="sm" variant="ghost" onClick={() => openNewReview(p)}>
+                          <Star className="h-3.5 w-3.5" />
+                          Review
+                        </Button>
+                      ) : reviewed ? (
+                        <span className="inline-flex items-center gap-1 px-2 text-xs text-mint">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Reviewed
+                        </span>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <DashboardTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
@@ -771,9 +1035,18 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
           error={reviewsError}
           onRetry={loadReviews}
           emptyTitle="No reviews written yet"
-          emptyDescription="Share your experience with creators after purchasing an asset."
+          emptyDescription={
+            reviewablePurchases.length > 0
+              ? `You have ${reviewablePurchases.length} purchase${reviewablePurchases.length === 1 ? "" : "s"} waiting for a review.`
+              : "Share your experience with creators after purchasing an asset."
+          }
           actions={
-            <Button size="sm" onClick={openNewReview}>
+            <Button
+              size="sm"
+              onClick={() => openNewReview()}
+              disabled={reviewablePurchases.length === 0}
+              title={reviewablePurchases.length === 0 ? "Buy a product to review it, or you've reviewed every purchase." : undefined}
+            >
               <Plus className="h-3.5 w-3.5" />
               Write Review
             </Button>
@@ -789,7 +1062,7 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                 <User className="h-4 w-4 text-primary" />
                 Account Profile
               </CardTitle>
-              <CardDescription>Update your display name across PixelMart.</CardDescription>
+              <CardDescription>Update your display name and avatar across PixelMart.</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleUpdateProfile} className="space-y-4">
@@ -814,8 +1087,38 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                   />
                 </div>
                 <div className="space-y-2">
+                  <Label htmlFor="buyer-image">Avatar URL</Label>
+                  <div className="flex items-center gap-3">
+                    {/^https?:\/\//i.test(profileImage.trim()) ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={profileImage.trim()}
+                        alt=""
+                        className="h-10 w-10 shrink-0 rounded-full border border-border object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
+                        {(profileName.trim()[0] ?? "?").toUpperCase()}
+                      </span>
+                    )}
+                    <Input
+                      id="buyer-image"
+                      type="url"
+                      placeholder="https://… (leave empty for initials)"
+                      value={profileImage}
+                      onChange={(e) => setProfileImage(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
                   <Label htmlFor="buyer-email">Email</Label>
                   <Input id="buyer-email" value={profileEmail} disabled />
+                  <p className="text-[11px] text-muted-foreground">
+                    {profileMeta?.emailVerified ? "Verified email" : "Email can't be changed here"}
+                    {profileMeta ? ` · ${profileMeta.role} account` : ""}
+                    {profileMeta?.createdAt ? ` · member since ${formatDate(profileMeta.createdAt)}` : ""}
+                  </p>
                 </div>
                 <Button type="submit" disabled={profileSaving}>
                   {profileSaving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -967,11 +1270,11 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                 {String(orderPayment?.failureMessage)}
               </p>
             )}
-            {Number(orderPayment?.refundedAmount ?? 0) > 0 && (
+            {Number(selectedOrder.refundedAmount ?? orderPayment?.refundedAmount ?? 0) > 0 && (
               <div className="flex items-center justify-between px-1 text-xs">
                 <span className="text-muted-foreground">Refunded</span>
                 <span>
-                  {formatMoney(orderPayment?.refundedAmount)}
+                  {formatMoney(selectedOrder.refundedAmount ?? orderPayment?.refundedAmount)}
                   {orderPayment?.refundedAt ? ` · ${formatDate(orderPayment.refundedAt)}` : ""}
                 </span>
               </div>
@@ -1018,29 +1321,50 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
               {reviewFormError}
             </div>
           )}
-          {!editingReview && (
+          {editingReview ? (
+            <p className="text-sm">
+              <span className="text-muted-foreground">Product: </span>
+              <span className="font-medium">
+                {String((editingReview.product as RecordItem | undefined)?.title ?? "Product")}
+              </span>
+            </p>
+          ) : (
             <div className="space-y-2">
-              <Label htmlFor="rev-prod">Product ID</Label>
-              <Input
+              <Label htmlFor="rev-prod">Purchased product</Label>
+              <select
                 id="rev-prod"
-                placeholder="Paste purchased product ID"
-                value={reviewProductId}
-                onChange={(e) => setReviewProductId(e.target.value)}
+                className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                value={reviewTarget}
+                onChange={(e) => setReviewTarget(e.target.value)}
                 required
-              />
+              >
+                {reviewablePurchases.length === 0 && <option value="">No purchases left to review</option>}
+                {reviewablePurchases.map((p) => (
+                  <option key={p.key} value={`${p.orderId}:${p.productId}`}>
+                    {p.title} — order #{p.orderNumber.slice(-8)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-muted-foreground">Only paid purchases can be reviewed (verified buyer).</p>
             </div>
           )}
           <div className="space-y-2">
-            <Label htmlFor="rev-rating">Rating (1–5)</Label>
-            <Input
-              id="rev-rating"
-              type="number"
-              min={1}
-              max={5}
-              value={reviewRating}
-              onChange={(e) => setReviewRating(e.target.value)}
-              required
-            />
+            <Label id="rev-rating-label">Rating</Label>
+            <div className="flex gap-1" role="radiogroup" aria-labelledby="rev-rating-label">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={Number(reviewRating) === n}
+                  aria-label={`${n} star${n === 1 ? "" : "s"}`}
+                  onClick={() => setReviewRating(String(n))}
+                  className="rounded-md p-1 text-amber-500 transition hover:scale-110 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <Star className={`h-6 w-6 ${n <= Number(reviewRating) ? "fill-current" : "opacity-40"}`} />
+                </button>
+              ))}
+            </div>
           </div>
           <div className="space-y-2">
             <Label htmlFor="rev-title">Headline</Label>
@@ -1048,6 +1372,7 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
               id="rev-title"
               placeholder="Great code quality"
               value={reviewTitle}
+              maxLength={120}
               onChange={(e) => setReviewTitle(e.target.value)}
             />
           </div>
@@ -1059,20 +1384,49 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
               className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               placeholder="Share what you liked about this product..."
               value={reviewComment}
+              maxLength={2000}
               onChange={(e) => setReviewComment(e.target.value)}
               required
             />
+            <p className="text-right text-[11px] text-muted-foreground">
+              {reviewComment.trim().length}/2000 · at least {MIN_REVIEW_COMMENT}
+            </p>
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setReviewModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={reviewSaving}>
+            <Button type="submit" disabled={reviewSaving || (!editingReview && !reviewTarget)}>
               {reviewSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               {editingReview ? "Save Changes" : "Submit Review"}
             </Button>
           </div>
         </form>
+      </DashboardDialog>
+
+      {/* Delete Review Dialog */}
+      <DashboardDialog
+        open={Boolean(deletingReview)}
+        onOpenChange={(open) => !open && !reviewDeleteBusy && setDeletingReview(null)}
+        title="Delete review?"
+        description="This permanently removes your review and updates the product rating."
+      >
+        <div className="space-y-4">
+          {reviewDeleteError && (
+            <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {reviewDeleteError}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={reviewDeleteBusy} onClick={() => setDeletingReview(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={reviewDeleteBusy} onClick={() => void handleDeleteReview()}>
+              {reviewDeleteBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Delete review
+            </Button>
+          </div>
+        </div>
       </DashboardDialog>
     </div>
   );

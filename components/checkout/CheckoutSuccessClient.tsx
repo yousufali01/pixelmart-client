@@ -50,7 +50,7 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
     try {
       const result = await verifyCheckoutSession(sessionId);
       setView({ kind: "result", result });
-      if (result.state === "paid") {
+      if (result.state === "paid" || result.state === "already_paid") {
         // Only a backend-confirmed payment clears the purchased items (once).
         const record = findPendingCheckout(sessionId);
         if (record && !record.cartCleared) {
@@ -275,6 +275,26 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
             </Button>
             <Button asChild variant="outline">
               <Link href="/explore">Explore Products</Link>
+            </Button>
+          </div>
+        </StatusCard>
+      );
+
+    case "already_paid":
+      return (
+        <StatusCard
+          icon={<CheckCircle2 className="mx-auto h-14 w-14 text-mint" />}
+          title="This order was already paid"
+          description={
+            result.paymentStatus.toLowerCase() === "refunded"
+              ? "An earlier payment already completed this order, so this extra payment was refunded automatically. Your files are in your Buyer Library."
+              : "An earlier payment already completed this order. Your files are in your Buyer Library."
+          }
+        >
+          {summary}
+          <div className="flex justify-center">
+            <Button asChild>
+              <Link href="/dashboard/buyer">Go to Downloads</Link>
             </Button>
           </div>
         </StatusCard>
