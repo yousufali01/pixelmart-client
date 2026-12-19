@@ -3,28 +3,24 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDownUp } from "lucide-react";
 
+import { SORT_LABELS } from "@/lib/explore-query";
 import { cn } from "@/lib/utils";
 import type { SortKey } from "@/lib/types";
 
-const OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "relevance", label: "Best match" },
-  { value: "popular", label: "Most popular" },
-  { value: "rating", label: "Highest rated" },
-  { value: "newest", label: "Newest" },
-  { value: "price-asc", label: "Price: low to high" },
-  { value: "price-desc", label: "Price: high to low" },
-];
+const OPTIONS: SortKey[] = ["relevance", "newest", "price-asc", "price-desc", "best-selling", "rating"];
+const ALIASES: Record<string, SortKey> = { popular: "best-selling", "price-low": "price-asc", "price-high": "price-desc" };
 
 export function SortSelect({ className }: { className?: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const sortParam = searchParams.get("sort");
+  const sortParam = searchParams.get("sort")?.toLowerCase() ?? "";
   // Unknown or legacy values (e.g. "featured") fall back to the default order.
-  const current: SortKey =
-    OPTIONS.find((option) => option.value === sortParam)?.value ?? "relevance";
+  const aliased = ALIASES[sortParam] ?? sortParam;
+  const current: SortKey = OPTIONS.find((option) => option === aliased) ?? "relevance";
 
   const onChange = (value: string) => {
+    // Keeps search and every filter; a new order starts again on page 1.
     const params = new URLSearchParams(searchParams.toString());
     if (value === "relevance") params.delete("sort");
     else params.set("sort", value);
@@ -47,8 +43,8 @@ export function SortSelect({ className }: { className?: string }) {
         className="cursor-pointer bg-transparent pr-1 outline-none"
       >
         {OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
+          <option key={option} value={option}>
+            {SORT_LABELS[option]}
           </option>
         ))}
       </select>

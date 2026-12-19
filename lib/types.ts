@@ -85,7 +85,7 @@ export interface RecentReview {
 }
 
 /** Sort keys accepted by GET /api/v1/products (listProductsQuerySchema). */
-export type ApiSortKey = "newest" | "price-asc" | "price-desc" | "popular" | "rating";
+export type ApiSortKey = "newest" | "price-asc" | "price-desc" | "best-selling" | "rating";
 
 /**
  * UI sort keys. "relevance" is the default and is never sent to the API
@@ -97,7 +97,7 @@ export const API_SORT_KEYS: readonly ApiSortKey[] = [
   "newest",
   "price-asc",
   "price-desc",
-  "popular",
+  "best-selling",
   "rating",
 ];
 
@@ -108,6 +108,8 @@ export interface ProductQuery {
   min?: number;
   max?: number;
   minRating?: number;
+  /** File extensions, e.g. ["fig", "sketch"]; a product matches if it has any of them. */
+  fileTypes?: string[];
   page?: number;
   limit?: number;
 }
@@ -128,6 +130,10 @@ export interface ApiListMeta {
   limit: number;
   total: number;
   totalPages: number;
+  /** Assignment-named aliases of total / page / limit (newer backends). */
+  totalResults?: number;
+  currentPage?: number;
+  pageSize?: number;
 }
 
 /** Standard backend envelope (utils/response.js). */

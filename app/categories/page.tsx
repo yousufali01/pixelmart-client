@@ -75,7 +75,7 @@ export default async function CategoriesPage() {
           return (
             <MotionSection key={category.slug} as="div" delay={i * 0.05} y={14} className="h-full">
               <Link
-                href={`/explore?category=${encodeURIComponent(category.slug)}`}
+                href={`/categories/${encodeURIComponent(category.slug)}`}
                 className="group flex h-full flex-col rounded-2xl border border-border/70 bg-card p-6 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-card-hover"
               >
                 <div className="flex items-start justify-between">

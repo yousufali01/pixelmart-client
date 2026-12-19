@@ -133,6 +133,7 @@ export function productSearchParams(query: ProductQuery): URLSearchParams {
   if (query.min != null) params.set("min", String(query.min));
   if (query.max != null) params.set("max", String(query.max));
   if (query.minRating != null) params.set("minRating", String(query.minRating));
+  if (query.fileTypes?.length) params.set("fileType", query.fileTypes.join(","));
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.limit) params.set("limit", String(Math.min(query.limit, MAX_LIMIT)));
   return params;
@@ -146,16 +147,17 @@ export async function getProducts(query: ProductQuery = {}): Promise<ApiResult<P
   try {
     const envelope = await apiFetch<ApiPublicProduct[]>(`/products?${params.toString()}`);
     const items = Array.isArray(envelope.data) ? envelope.data.map(normalizeProduct) : [];
-    const pageSize = envelope.meta?.limit ?? limit;
-    const total = envelope.meta?.total ?? items.length;
+    const meta = envelope.meta;
+    const pageSize = meta?.pageSize ?? meta?.limit ?? limit;
+    const total = meta?.totalResults ?? meta?.total ?? items.length;
     return {
       ok: true,
       data: {
         items,
         total,
-        page: envelope.meta?.page ?? Math.max(1, query.page ?? 1),
+        page: meta?.currentPage ?? meta?.page ?? Math.max(1, query.page ?? 1),
         pageSize,
-        totalPages: envelope.meta?.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
+        totalPages: meta?.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
       },
     };
   } catch (err) {
@@ -212,7 +214,7 @@ export async function getRelatedProducts(product: Product, limit = 3): Promise<P
   if (!product.category) return [];
   const result = await getProducts({
     category: product.category,
-    sort: "popular",
+    sort: "best-selling",
     limit: limit + 1,
   });
   if (!result.ok) {
