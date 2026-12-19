@@ -24,7 +24,7 @@ export default async function HomePage() {
         <CategoryGrid />
 
         <section className="mx-auto w-full max-w-7xl px-4 sm:px-6">
-          <AIAssetFinder products={allProducts} />
+          <AIAssetFinder />
         </section>
 
         <ProductSection
