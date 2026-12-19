@@ -79,6 +79,10 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
         notifiedRef.current !== `${sessionId}:${result.state}`
       ) {
         notifiedRef.current = `${sessionId}:${result.state}`;
+        if (result.state === "failed" && result.orderId) {
+          // Verified failure from the backend: show the dedicated Payment Failed page.
+          router.replace(`/checkout/failed?order_id=${encodeURIComponent(result.orderId)}`);
+        }
         toast.error(
           result.state === "failed" ? "Payment failed" : "Checkout session expired",
           result.state === "failed"

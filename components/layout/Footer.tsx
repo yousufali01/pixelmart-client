@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Github, Mail, MapPin, Twitter } from "lucide-react";
+import { Github, Mail, MapPin } from "lucide-react";
 
 import { Logo } from "@/components/brand/Logo";
 import { Separator } from "@/components/ui/separator";
@@ -23,6 +23,15 @@ const COLUMNS = [
   },
 ];
 
+/** The current X (formerly Twitter) logo; lucide only ships the old bird. */
+function XLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className={className}>
+      <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+    </svg>
+  );
+}
+
 export function Footer() {
   return (
     <footer className="relative overflow-hidden bg-navy text-white">
@@ -43,12 +52,9 @@ export function Footer() {
             </p>
             <div className="mt-5 flex items-center gap-2">
               {[
-                { href: "https://github.com", label: "GitHub", icon: Github },
-                {
-                  href: "https://twitter.com",
-                  label: "X / Twitter",
-                  icon: Twitter,
-                },
+                { href: "https://github.com/yousufali01/pixelmart-client", label: "PixelMart on GitHub", icon: Github },
+                // TODO: replace with the project's own X profile URL.
+                { href: "https://x.com", label: "PixelMart on X", icon: XLogo },
               ].map(({ href, label, icon: Icon }) => (
                 <Link
                   key={label}

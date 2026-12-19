@@ -8,6 +8,7 @@ import {
   type ApiEnvelope,
   type ApiPublicProduct,
   type ApiResult,
+  type ApiSellerProfile,
   type ApiSortKey,
   type Product,
   type ProductPage,
@@ -92,6 +93,7 @@ export function productSearchParams(query: ProductQuery): URLSearchParams {
   if (query.max != null) params.set("max", String(query.max));
   if (query.minRating != null) params.set("minRating", String(query.minRating));
   if (query.fileTypes?.length) params.set("fileType", query.fileTypes.join(","));
+  if (query.seller && /^[a-f0-9]{24}$/i.test(query.seller)) params.set("seller", query.seller);
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.limit) params.set("limit", String(Math.min(query.limit, MAX_LIMIT)));
   return params;
@@ -135,6 +137,18 @@ export async function getProduct(slug: string): Promise<Product | null> {
     return envelope.data ? normalizeProduct(envelope.data) : null;
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** Public seller profile. `null` when the API answers 404 (unknown or inactive seller). */
+export async function getSellerProfile(id: string): Promise<ApiSellerProfile | null> {
+  if (!/^[a-f0-9]{24}$/i.test(id)) return null;
+  try {
+    const envelope = await apiFetch<ApiSellerProfile>(`/creators/${id}`);
+    return envelope.data ?? null;
+  } catch (err) {
+    if (err instanceof ApiRequestError && (err.status === 404 || err.status === 400)) return null;
     throw err;
   }
 }

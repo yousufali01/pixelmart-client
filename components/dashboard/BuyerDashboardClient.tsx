@@ -49,9 +49,16 @@ import {
   type LibraryItem,
 } from "@/lib/downloads";
 import { validatePassword } from "@/lib/password";
+import { BUYER_SECTIONS, useDashboardTab } from "@/lib/dashboard-sections";
 import { useToast } from "@/providers/ToastProvider";
 
+const PHONE_MAX = 30;
+const PHONE_PATTERN = /^[0-9+\-()\s]+$/;
+const BIO_MAX = 500;
+
 interface BuyerDashboardClientProps {
+  /** Tab opened by a section route such as /dashboard/buyer/purchases. */
+  initialTab?: string;
   initialUser: {
     id: string;
     name: string;
@@ -142,14 +149,14 @@ function orderItems(order: RecordItem): RecordItem[] {
   return Array.isArray(order.items) ? (order.items as RecordItem[]) : [];
 }
 
-export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps) {
+export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboardClientProps) {
   const { toast } = useToast();
   const router = useRouter();
 
   // Aggregated stats (GET /dashboard/buyer, MongoDB aggregation)
   const [stats, setStats] = React.useState<RecordItem | null>(null);
   const [statsLoading, setStatsLoading] = React.useState(true);
-  const [activeTab, setActiveTab] = React.useState("orders");
+  const [activeTab, setActiveTab] = useDashboardTab("/dashboard/buyer", BUYER_SECTIONS, "orders", initialTab);
 
   // Orders & Purchases
   const [orders, setOrders] = React.useState<RecordItem[]>([]);
@@ -187,6 +194,8 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
   const [profileName, setProfileName] = React.useState(initialUser.name);
   const [profileEmail, setProfileEmail] = React.useState(initialUser.email);
   const [profileImage, setProfileImage] = React.useState("");
+  const [profilePhone, setProfilePhone] = React.useState("");
+  const [profileBio, setProfileBio] = React.useState("");
   const [profileMeta, setProfileMeta] = React.useState<{ role: string; createdAt: unknown; emailVerified: boolean } | null>(
     null
   );
@@ -266,6 +275,8 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       if (u?.name) setProfileName(String(u.name));
       if (u?.email) setProfileEmail(String(u.email));
       setProfileImage(u?.image ? String(u.image) : "");
+      setProfilePhone(typeof u?.phone === "string" ? u.phone : "");
+      setProfileBio(typeof u?.bio === "string" ? u.bio : "");
       setProfileMeta({ role: String(u?.role ?? initialUser.role), createdAt: u?.createdAt, emailVerified: Boolean(u?.emailVerified) });
     } catch {
       // Keep the session values the page was rendered with.
@@ -549,16 +560,29 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
       setProfileMsg({ type: "err", text: "Avatar must be a full http(s) image URL, or left empty." });
       return;
     }
+    const phone = profilePhone.trim();
+    const bio = profileBio.trim();
+    if (phone && (phone.length > PHONE_MAX || !PHONE_PATTERN.test(phone))) {
+      setProfileMsg({ type: "err", text: "Phone may contain only digits, spaces, +, - and brackets (max 30)." });
+      return;
+    }
+    if (bio.length > BIO_MAX) {
+      setProfileMsg({ type: "err", text: `Bio must be ${BIO_MAX} characters or fewer.` });
+      return;
+    }
     setProfileSaving(true);
     try {
-      // PATCH /auth/me accepts { name, image }; an empty image removes the avatar.
+      // PATCH /auth/me accepts { name, image, phone, bio }; empty strings clear them.
+      // Role and account status are never sent: only an admin can change them.
       const res = await apiRequest<RecordItem>("/auth/me", {
         method: "PATCH",
-        body: JSON.stringify({ name, image }),
+        body: JSON.stringify({ name, image, phone, bio }),
       });
       const u = res.data ?? {};
       setProfileName(String(u.name ?? name));
       setProfileImage(u.image ? String(u.image) : "");
+      setProfilePhone(typeof u.phone === "string" ? u.phone : phone);
+      setProfileBio(typeof u.bio === "string" ? u.bio : bio);
       setProfileMsg({ type: "ok", text: "Profile updated successfully." });
       toast.success("Profile updated", "Your profile has been saved.");
       // Make useSession() refetch so the header shows the new name and avatar.
@@ -1073,7 +1097,7 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                 <User className="h-4 w-4 text-primary" />
                 Account Profile
               </CardTitle>
-              <CardDescription>Update your display name and avatar across PixelMart.</CardDescription>
+              <CardDescription>Update your name, avatar, phone and bio. Your role and account status are managed by PixelMart.</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleUpdateProfile} className="space-y-4">
@@ -1123,6 +1147,40 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                   </div>
                 </div>
                 <div className="space-y-2">
+                  <Label htmlFor="buyer-phone">
+                    Phone <span className="font-normal text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input
+                    id="buyer-phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    maxLength={PHONE_MAX}
+                    placeholder="+880 1700 000000"
+                    value={profilePhone}
+                    onChange={(e) => setProfilePhone(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="buyer-bio">
+                      Bio <span className="font-normal text-muted-foreground">(optional)</span>
+                    </Label>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">
+                      {profileBio.length}/{BIO_MAX}
+                    </span>
+                  </div>
+                  <textarea
+                    id="buyer-bio"
+                    rows={3}
+                    maxLength={BIO_MAX}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                    placeholder="A few words about you"
+                    value={profileBio}
+                    onChange={(e) => setProfileBio(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
                   <Label htmlFor="buyer-email">Email</Label>
                   <Input id="buyer-email" value={profileEmail} disabled />
                   <p className="text-[11px] text-muted-foreground">
@@ -1146,7 +1204,7 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
                 Change Password
               </CardTitle>
               <CardDescription>
-                Requires 8+ characters with uppercase, lowercase, number, and symbol.
+                Requires 6+ characters with an uppercase and a lowercase letter.
               </CardDescription>
             </CardHeader>
             <CardContent>

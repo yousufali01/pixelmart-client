@@ -119,6 +119,8 @@ export interface ProductQuery {
   minRating?: number;
   /** File extensions, e.g. ["fig", "sketch"]; a product matches if it has any of them. */
   fileTypes?: string[];
+  /** Seller account id: only that seller's approved products. */
+  seller?: string;
   page?: number;
   limit?: number;
 }
@@ -227,3 +229,14 @@ export interface ApiCategory {
 
 /** Result of a fetch that may fail: lets pages render a real error state. */
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** GET /creators/:id — public seller profile (no contact details). */
+export interface ApiSellerProfile {
+  id: string;
+  name: string;
+  shopName: string;
+  image: string | null;
+  bio: string;
+  productCount: number;
+  joinedAt: string;
+}

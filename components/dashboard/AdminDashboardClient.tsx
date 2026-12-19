@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ADMIN_SECTIONS, useDashboardTab } from "@/lib/dashboard-sections";
 import {
   ApiError,
   apiRequest,
@@ -116,9 +117,18 @@ function shortReasonError(reason: string): string | null {
   return null;
 }
 
-export function AdminDashboardClient({ adminId, adminName }: { adminId?: string; adminName: string }) {
+export function AdminDashboardClient({
+  adminId,
+  adminName,
+  initialTab,
+}: {
+  adminId?: string;
+  adminName: string;
+  /** Tab opened by a section route such as /dashboard/admin/users. */
+  initialTab?: string;
+}) {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = React.useState("overview");
+  const [activeTab, setActiveTab] = useDashboardTab("/dashboard/admin", ADMIN_SECTIONS, "overview", initialTab);
 
   // Overview
   const [overview, setOverview] = React.useState<RecordItem | null>(null);

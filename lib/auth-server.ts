@@ -94,7 +94,7 @@ export async function requireRole(
   const session = await requireAuth(redirectTo);
   const role = normalizeRole(session.user.role);
   if (!allowedRoles.includes(role)) {
-    redirect(getDashboardPath(role));
+    redirect("/unauthorized");
   }
   return session;
 }

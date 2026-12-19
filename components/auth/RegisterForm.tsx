@@ -24,6 +24,7 @@ export function RegisterForm() {
 
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
+  const [photoUrl, setPhotoUrl] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
@@ -47,6 +48,11 @@ export function RegisterForm() {
       setError("Please enter a valid email address.");
       return;
     }
+    const trimmedPhoto = photoUrl.trim();
+    if (trimmedPhoto && !/^https?:\/\/\S+$/i.test(trimmedPhoto)) {
+      setError("Profile photo must be a direct image link starting with http:// or https://.");
+      return;
+    }
     if (!pwCheck.valid) {
       setError(pwCheck.message || "Please choose a stronger password.");
       return;
@@ -63,6 +69,7 @@ export function RegisterForm() {
         name: trimmedName,
         email: trimmedEmail,
         password,
+        ...(trimmedPhoto ? { image: trimmedPhoto } : {}),
       });
 
       if (res.error) {
@@ -137,6 +144,22 @@ export function RegisterForm() {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="reg-photo">
+            Profile Photo URL <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id="reg-photo"
+            type="url"
+            inputMode="url"
+            placeholder="https://i.ibb.co/your-photo.jpg"
+            value={photoUrl}
+            onChange={(e) => setPhotoUrl(e.target.value)}
+            maxLength={2048}
+          />
+          <p className="text-xs text-muted-foreground">Paste a direct image link, e.g. from imgbb.</p>
         </div>
 
         <div className="space-y-2">

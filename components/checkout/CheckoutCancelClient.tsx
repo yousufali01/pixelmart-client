@@ -20,7 +20,14 @@ import { useToast } from "@/providers/ToastProvider";
  * order from the backend (the payment may still have gone through) and lets the
  * buyer resume payment for the same order. The cart is never touched here.
  */
-export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
+export function CheckoutCancelClient({
+  orderId,
+  variant = "cancel",
+}: {
+  orderId?: string;
+  /** Which route rendered it; the heading still follows the order's verified state. */
+  variant?: "cancel" | "failed";
+}) {
   const { toast } = useToast();
   const [record, setRecord] = React.useState<PendingCheckout | null>(null);
   const [state, setState] = React.useState<CheckoutState | "checking" | "none">("checking");
@@ -125,7 +132,9 @@ export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
       ? "Payment Failed"
       : state === "expired"
         ? "Checkout Expired"
-        : "Checkout Cancelled";
+        : state === "none" && variant === "failed"
+          ? "Payment Failed"
+          : "Checkout Cancelled";
   const description =
     state === "failed"
       ? failureMessage || "Your payment was not completed and you were not charged. Your cart items are still saved."

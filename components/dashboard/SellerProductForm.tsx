@@ -64,8 +64,10 @@ type FileItem =
   | ({ id: string; kind: "new"; asset?: UploadedAsset } & PendingUpload);
 
 type FieldErrors = Partial<
-  Record<"title" | "category" | "price" | "description" | "tags" | "thumbnail" | "files", string>
+  Record<"title" | "category" | "price" | "salePrice" | "shortDescription" | "description" | "tags" | "thumbnail" | "files", string>
 >;
+
+const SHORT_DESCRIPTION_MAX = 200;
 
 let idCounter = 0;
 const nextId = () => `u${Date.now().toString(36)}${(idCounter += 1)}`;
@@ -221,6 +223,10 @@ export function SellerProductForm({
   );
   const [price, setPrice] = React.useState(product ? String(product.price ?? 0) : "49");
   const [description, setDescription] = React.useState(str(product?.description));
+  const [salePrice, setSalePrice] = React.useState(
+    product && product.salePrice != null && product.salePrice !== "" ? String(product.salePrice) : ""
+  );
+  const [shortDescription, setShortDescription] = React.useState(str(product?.shortDescription));
   const [tags, setTags] = React.useState(
     Array.isArray(product?.tags) ? (product!.tags as unknown[]).map(str).join(", ") : ""
   );
@@ -311,6 +317,19 @@ export function SellerProductForm({
       errors.price = "Enter a valid price (0 or more).";
     } else if (numericPrice > PRICE_MAX) {
       errors.price = `Price cannot exceed $${PRICE_MAX.toLocaleString()}.`;
+    }
+
+    if (salePrice.trim() !== "") {
+      const numericSale = Number(salePrice);
+      if (!Number.isFinite(numericSale) || numericSale < 0) {
+        errors.salePrice = "Enter a valid discount price, or leave it empty.";
+      } else if (!errors.price && numericSale >= numericPrice) {
+        errors.salePrice = "Discount price must be lower than the regular price.";
+      }
+    }
+
+    if (shortDescription.trim().length > SHORT_DESCRIPTION_MAX) {
+      errors.shortDescription = `Short description must be at most ${SHORT_DESCRIPTION_MAX} characters.`;
     }
 
     if (descriptionLength < DESCRIPTION_MIN) {
@@ -439,6 +458,8 @@ export function SellerProductForm({
     const payload = {
       title: title.trim(),
       description: description.trim(),
+      shortDescription: shortDescription.trim(),
+      salePrice: salePrice.trim() === "" ? null : Math.round(Number(salePrice) * 100) / 100,
       category,
       tags: tagList,
       price: Math.round(numericPrice * 100) / 100,
@@ -620,11 +641,51 @@ export function SellerProductForm({
           />
           <FieldError id="prod-price-err" message={fieldErrors.price} />
         </div>
+        <div className="space-y-2">
+          <Label htmlFor="prod-sale">
+            Discount Price (USD) <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id="prod-sale"
+            type="number"
+            min={0}
+            max={PRICE_MAX}
+            step="0.01"
+            value={salePrice}
+            placeholder="Leave empty for no discount"
+            onChange={(e) => {
+              setSalePrice(e.target.value);
+              clearError("salePrice");
+            }}
+            aria-invalid={Boolean(fieldErrors.salePrice)}
+            aria-describedby={fieldErrors.salePrice ? "prod-sale-err" : undefined}
+            disabled={busy}
+          />
+          <FieldError id="prod-sale-err" message={fieldErrors.salePrice} />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="prod-short">Short Description</Label>
+        <Input
+          id="prod-short"
+          value={shortDescription}
+          maxLength={SHORT_DESCRIPTION_MAX}
+          placeholder="One line that sums up the product"
+          onChange={(e) => {
+            setShortDescription(e.target.value);
+            clearError("shortDescription");
+          }}
+          aria-invalid={Boolean(fieldErrors.shortDescription)}
+          aria-describedby={fieldErrors.shortDescription ? "prod-short-err" : undefined}
+          disabled={busy}
+        />
+        <FieldError id="prod-short-err" message={fieldErrors.shortDescription} />
       </div>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="prod-desc">Description</Label>
+          <Label htmlFor="prod-desc">Full Description</Label>
           <span
             className={cn(
               "text-[11px] tabular-nums",

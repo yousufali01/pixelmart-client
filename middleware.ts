@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/checkout"];
+const PROTECTED_PREFIXES = ["/dashboard", "/checkout", "/profile"];
 
 function hasSessionCookie(request: NextRequest): boolean {
   return Boolean(
@@ -25,5 +25,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/checkout/:path*"],
+  matcher: ["/dashboard/:path*", "/checkout/:path*", "/profile"],
 };

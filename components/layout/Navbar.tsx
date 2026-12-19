@@ -49,6 +49,7 @@ import { useCart } from "@/lib/cart";
 import { useToast } from "@/providers/ToastProvider";
 
 const NAV_LINKS = [
+  { href: "/", label: "Home" },
   { href: "/explore", label: "Explore Products" },
   { href: "/categories", label: "Categories" },
   { href: "/about", label: "About Us" },
@@ -89,7 +90,8 @@ export function Navbar() {
   const user = (session?.user as AuthUser | undefined) ?? null;
   const role = normalizeRole(user?.role);
 
-  const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/");
 
   const handleLogout = async () => {
     setSigningOut(true);
@@ -149,14 +151,14 @@ export function Navbar() {
         <Logo className="shrink-0 transition-transform duration-200 hover:scale-[1.02]" priority />
 
         {/* Desktop nav */}
-        <nav aria-label="Main" className="hidden items-center gap-0.5 rounded-full border border-border/60 bg-card/50 p-1 lg:flex">
+        <nav aria-label="Main" className="hidden items-center gap-0.5 rounded-full border border-border/60 bg-card/50 p-1 xl:flex">
           {NAV_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}
               aria-current={isActive(link.href) ? "page" : undefined}
               className={cn(
-                "relative rounded-full px-3.5 py-2 text-sm font-medium transition-colors duration-200",
+                "relative whitespace-nowrap rounded-full px-2.5 py-2 text-sm font-medium transition-colors duration-200 xl:px-3.5",
                 isActive(link.href)
                   ? "text-primary"
                   : "text-muted-foreground hover:text-foreground"
@@ -175,7 +177,7 @@ export function Navbar() {
         </nav>
 
         {/* Desktop actions */}
-        <div className="hidden items-center gap-2 lg:flex">
+        <div className="hidden items-center gap-2 xl:flex">
           {(!user || role === "BUYER") && (
             <Button asChild variant="outline-brand" size="sm">
               <Link href="/become-seller">
@@ -286,7 +288,7 @@ export function Navbar() {
         </div>
 
         {/* Mobile actions */}
-        <div className="flex items-center gap-1 lg:hidden">
+        <div className="flex items-center gap-1 xl:hidden">
           <ThemeToggle />
           {cartButton}
           <Sheet open={open} onOpenChange={setOpen}>

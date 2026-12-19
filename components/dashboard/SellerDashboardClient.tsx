@@ -25,6 +25,7 @@ import {
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
 import { SellerProductForm, type CategoryOption } from "@/components/dashboard/SellerProductForm";
+import { SELLER_SECTIONS, useDashboardTab } from "@/lib/dashboard-sections";
 import { DashboardTabs, type TabItem } from "@/components/dashboard/DashboardTabs";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
 import { RevenueChart, type ChartPoint } from "@/components/dashboard/RevenueChart";
@@ -109,10 +110,20 @@ function shopFromProfile(p: RecordItem | null | undefined): ShopForm {
   };
 }
 
-export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
+export function SellerDashboardClient({
+  sellerName,
+  initialTab,
+  openAddProduct = false,
+}: {
+  sellerName: string;
+  /** Tab opened by a section route such as /dashboard/seller/earnings. */
+  initialTab?: string;
+  /** /dashboard/seller/products/add opens the Add Product form on load. */
+  openAddProduct?: boolean;
+}) {
   const { toast } = useToast();
   const router = useRouter();
-  const [activeTab, setActiveTab] = React.useState("overview");
+  const [activeTab, setActiveTab] = useDashboardTab("/dashboard/seller", SELLER_SECTIONS, "overview", initialTab);
 
   // Aggregated stats (GET /dashboard/seller)
   const [stats, setStats] = React.useState<RecordItem | null>(null);
@@ -405,10 +416,22 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
   /* ------------------------------------------------------------ actions */
 
   const openCreateModal = () => {
+    if (window.location.pathname !== "/dashboard/seller/products/add") {
+      window.history.pushState(null, "", "/dashboard/seller/products/add");
+    }
     setEditingProduct(null);
     setFormKey((k) => k + 1);
     setProductModalOpen(true);
   };
+
+  const addOpenedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (openAddProduct && !addOpenedRef.current) {
+      addOpenedRef.current = true;
+      openCreateModal();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openAddProduct]);
 
   const openEditModal = (prod: RecordItem) => {
     setEditingProduct(prod);
@@ -1372,6 +1395,9 @@ export function SellerDashboardClient({ sellerName }: { sellerName: string }) {
           // Keep the dialog open while files are uploading.
           if (!open && formBusy) return;
           setProductModalOpen(open);
+          if (!open && window.location.pathname === "/dashboard/seller/products/add") {
+            window.history.replaceState(null, "", "/dashboard/seller/products");
+          }
         }}
         title={editingProduct ? "Edit Product" : "Upload New Product"}
         description="Upload images and files securely, then submit your product for admin review."
