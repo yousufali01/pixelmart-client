@@ -5,7 +5,6 @@ import { ChevronRight } from "lucide-react";
 
 import { CatalogView } from "@/components/explore/CatalogView";
 import { getCategories } from "@/lib/api";
-import { CATEGORIES } from "@/lib/data";
 import { parseExploreQuery, type ExploreSearchParams } from "@/lib/explore-query";
 
 type Params = Promise<{ slug: string }>;
@@ -18,9 +17,9 @@ async function findCategory(slug: string) {
     // A loaded category list without this slug means the category doesn't exist.
     return { category: live ? { slug: live.slug, name: live.name, description: live.description } : null, live: true };
   }
-  // API down: fall back to the built-in labels so the page can still render its error state.
-  const local = CATEGORIES.find((c) => c.id === key);
-  return { category: local ? { slug: local.id, name: local.name, description: undefined } : { slug: key, name: key, description: undefined }, live: false };
+  // API down: no static fallback; the page renders its error state under a name derived from the URL.
+  const name = key.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return { category: { slug: key, name, description: undefined }, live: false };
 }
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {

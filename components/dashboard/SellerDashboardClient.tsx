@@ -61,14 +61,6 @@ import { useToast } from "@/providers/ToastProvider";
 type RecordItem = Record<string, unknown>;
 
 /** Used only if GET /categories fails; same slugs as the backend seed. */
-const FALLBACK_CATEGORIES: CategoryOption[] = [
-  { slug: "ui-kits", name: "UI Kits" },
-  { slug: "design-systems", name: "Design Systems" },
-  { slug: "code-templates", name: "Code Templates" },
-  { slug: "nextjs-saas", name: "Next.js SaaS" },
-  { slug: "3d-icons", name: "3D & Icons" },
-  { slug: "illustrations", name: "Illustrations" },
-];
 
 const selectClass =
   "h-9 rounded-xl border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -154,6 +146,7 @@ export function SellerDashboardClient({
 
   // Product modal
   const [productModalOpen, setProductModalOpen] = React.useState(false);
+  const [categoriesError, setCategoriesError] = React.useState<string | null>(null);
   const [editingProduct, setEditingProduct] = React.useState<RecordItem | null>(null);
   const [formKey, setFormKey] = React.useState(0);
   const [formBusy, setFormBusy] = React.useState(false);
@@ -253,9 +246,11 @@ export function SellerDashboardClient({
       const list = extractArray<RecordItem>(res.data)
         .map((c) => ({ slug: String(c.slug ?? ""), name: String(c.name ?? c.slug ?? "") }))
         .filter((c) => c.slug);
-      setCategories(list.length > 0 ? list : FALLBACK_CATEGORIES);
+      setCategories(list);
+      setCategoriesError(list.length > 0 ? null : "No active categories are available. Ask an admin to add one.");
     } catch {
-      setCategories(FALLBACK_CATEGORIES);
+      setCategories([]);
+      setCategoriesError("Categories couldn't be loaded. Close this form and try again.");
     }
   }, []);
 
@@ -1407,6 +1402,7 @@ export function SellerDashboardClient({
           key={formKey}
           product={editingProduct}
           categories={categories}
+          categoriesError={categoriesError}
           onCancel={() => setProductModalOpen(false)}
           onSaved={handleProductSaved}
           onBusyChange={setFormBusy}

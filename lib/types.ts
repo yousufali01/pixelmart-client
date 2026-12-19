@@ -63,7 +63,6 @@ export interface Product {
   updatedAt: string;
   fileSize: string;
   formats: string[];
-  license: "Personal" | "Commercial";
   creator: string;
   tags: string[];
   featured?: boolean;

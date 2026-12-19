@@ -6,8 +6,7 @@ import { AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/auth-client";
-import { apiRequest } from "@/lib/dashboard-api";
-import { CATEGORIES } from "@/lib/data";
+import { apiRequest, extractArray } from "@/lib/dashboard-api";
 
 const STEPS_NOTE =
   "Applications are reviewed by admins within 24–48 hours. Sign in to submit your creator store application.";
@@ -17,6 +16,29 @@ export function ApplicationForm() {
   const [state, setState] = React.useState<"idle" | "loading" | "done">("idle");
   const [error, setError] = React.useState<string | null>(null);
   const [existingStatus, setExistingStatus] = React.useState<string | null>(null);
+  const [categories, setCategories] = React.useState<{ slug: string; name: string }[] | null>(null);
+  const [categoriesFailed, setCategoriesFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    apiRequest<unknown>("/categories")
+      .then((res) => {
+        if (!active) return;
+        const list = extractArray<Record<string, unknown>>(res.data)
+          .map((c) => ({ slug: String(c.slug ?? ""), name: String(c.name ?? "") }))
+          .filter((c) => c.slug && c.name);
+        setCategories(list);
+      })
+      .catch(() => {
+        if (active) {
+          setCategories([]);
+          setCategoriesFailed(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!session?.user) return;
@@ -175,12 +197,23 @@ export function ApplicationForm() {
           <span className="text-sm font-medium">Primary category</span>
           <select
             name="category"
-            className="h-10 w-full cursor-pointer rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            required
+            disabled={!categories || categories.length === 0}
+            className="h-10 w-full cursor-pointer rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {CATEGORIES.map((category) => (
-              <option key={category.id}>{category.name}</option>
+            {!categories && <option value="">Loading categories…</option>}
+            {categories?.length === 0 && <option value="">No categories available</option>}
+            {categories?.map((category) => (
+              <option key={category.slug} value={category.name}>
+                {category.name}
+              </option>
             ))}
           </select>
+          {categoriesFailed && (
+            <span role="alert" className="block text-xs text-destructive">
+              Categories couldn&apos;t be loaded. Refresh the page to try again.
+            </span>
+          )}
         </label>
       </div>
 

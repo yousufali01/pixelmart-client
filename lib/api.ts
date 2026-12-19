@@ -141,6 +141,30 @@ export async function getProduct(slug: string): Promise<Product | null> {
   }
 }
 
+/** Real marketplace totals for public pages; a value is `null` when its request fails. */
+export async function getMarketplaceStats(): Promise<{
+  products: number | null;
+  sellers: number | null;
+  categories: number | null;
+}> {
+  const total = async (path: string) => {
+    try {
+      const envelope = await apiFetch<unknown[]>(path);
+      const meta = envelope.meta;
+      if (meta) return Number(meta.totalResults ?? meta.total ?? 0);
+      return Array.isArray(envelope.data) ? envelope.data.length : null;
+    } catch {
+      return null;
+    }
+  };
+  const [products, sellers, categories] = await Promise.all([
+    total("/products?limit=1"),
+    total("/creators?limit=1"),
+    total("/categories"),
+  ]);
+  return { products, sellers, categories };
+}
+
 /** Public seller profile. `null` when the API answers 404 (unknown or inactive seller). */
 export async function getSellerProfile(id: string): Promise<ApiSellerProfile | null> {
   if (!/^[a-f0-9]{24}$/i.test(id)) return null;

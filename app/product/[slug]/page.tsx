@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronRight, Eye, Share2 } from "lucide-react";
 
-import { ProductCard, categoryName, findCreator } from "@/components/product/ProductCard";
+import { ProductCard, categoryName } from "@/components/product/ProductCard";
 import { ProductGallery } from "@/components/product/ProductGallery";
 import { ProductTabs } from "@/components/product/ProductTabs";
 import { PurchaseCard } from "@/components/product/PurchaseCard";
@@ -42,7 +42,6 @@ export default async function ProductPage({
   const product = await getProduct(slug);
   if (!product) notFound();
 
-  const creator = findCreator(product.creator);
   const related = await getRelatedProducts(product, 3);
 
   return (
@@ -130,7 +129,7 @@ export default async function ProductPage({
 
         {/* Sidebar */}
         <aside>
-          <PurchaseCard product={product} creator={creator} />
+          <PurchaseCard product={product} />
         </aside>
       </div>
 

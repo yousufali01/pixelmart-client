@@ -1,18 +1,14 @@
 import Link from "next/link";
-import { BadgeCheck, TrendingUp } from "lucide-react";
+import { TrendingUp } from "lucide-react";
 
 import { Avatar } from "@/components/product/Avatar";
 import { ProductArt } from "@/components/product/ProductArt";
 import { RatingStars } from "@/components/product/RatingStars";
 import { Button } from "@/components/ui/button";
-import { CATEGORIES, MOCK_CREATORS } from "@/lib/data";
+import { CATEGORIES } from "@/lib/data";
 import { formatCompact, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Creator, Product } from "@/lib/types";
-
-export function findCreator(username: string): Creator | undefined {
-  return MOCK_CREATORS.find((c) => c.username === username);
-}
+import type { Product } from "@/lib/types";
 
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -29,12 +25,10 @@ export function categoryName(id: Product["category"]): string {
 
 interface ProductCardProps {
   product: Product;
-  creator?: Creator;
   className?: string;
 }
 
-export function ProductCard({ product, creator, className }: ProductCardProps) {
-  const c = creator ?? findCreator(product.creator);
+export function ProductCard({ product, className }: ProductCardProps) {
 
   return (
     <article
@@ -71,15 +65,14 @@ export function ProductCard({ product, creator, className }: ProductCardProps) {
         </h3>
         <p className="line-clamp-1 text-sm text-muted-foreground">{product.subtitle}</p>
 
-        {(c || product.creator) && (
+        {product.creator && (
           <div className="mt-auto flex min-w-0 items-center gap-2 pt-1">
             <Avatar
-              initials={c?.initials ?? initialsOf(product.creator)}
-              tone={c?.tone ?? "violet"}
+              initials={initialsOf(product.creator)}
+              tone="violet"
               className="h-6 w-6 shrink-0 text-[10px]"
             />
-            <span className="truncate text-xs font-medium text-muted-foreground">{c?.name ?? product.creator}</span>
-            {c?.verified && <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="Verified creator" />}
+            <span className="truncate text-xs font-medium text-muted-foreground">{product.creator}</span>
           </div>
         )}
 

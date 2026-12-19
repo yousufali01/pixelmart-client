@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BadgeCheck } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 
 import { ProductArt } from "@/components/product/ProductArt";
 import { RatingStars } from "@/components/product/RatingStars";
@@ -70,7 +70,7 @@ export function ProductSection({
             const discount = hasDiscount
               ? Math.round((1 - product.price / product.originalPrice!) * 100)
               : 0;
-            const seller = product.creator || "PixelMart Creator";
+            const seller = product.creator;
 
             return (
               <MotionSection
@@ -133,19 +133,19 @@ export function ProductSection({
 
                     {/* Seller */}
                     <div className="mt-1 flex items-center gap-2">
+                      {seller && (
                       <span
                         aria-hidden
                         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary"
                       >
                         {sellerInitials(seller)}
                       </span>
+                      )}
+                      {seller && (
                       <span className="truncate text-xs font-medium text-muted-foreground">
                         {seller}
                       </span>
-                      <BadgeCheck
-                        className="h-3.5 w-3.5 shrink-0 text-primary"
-                        aria-label="Verified seller"
-                      />
+                      )}
                       {product.sales > 0 && (
                         <span className="ml-auto shrink-0 text-[11px] font-medium text-muted-foreground">
                           {formatCompact(product.sales)} sold

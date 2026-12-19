@@ -202,12 +202,15 @@ const fileInputClass =
 export function SellerProductForm({
   product,
   categories,
+  categoriesError = null,
   onCancel,
   onSaved,
   onBusyChange,
 }: {
   product: RecordItem | null;
   categories: CategoryOption[];
+  /** Shown instead of "Loading categories…" when the list failed or is empty. */
+  categoriesError?: string | null;
   onCancel: () => void;
   /** Called after a successful save with the product returned by the API. */
   onSaved: (saved: RecordItem) => void;
@@ -612,7 +615,9 @@ export function SellerProductForm({
             aria-invalid={Boolean(fieldErrors.category)}
             className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
           >
-            {categories.length === 0 && <option value="">Loading categories…</option>}
+            {categories.length === 0 && (
+              <option value="">{categoriesError ? "No categories available" : "Loading categories…"}</option>
+            )}
             {categories.map((c) => (
               <option key={c.slug} value={c.slug}>
                 {c.name}
@@ -620,6 +625,9 @@ export function SellerProductForm({
             ))}
           </select>
           <FieldError id="prod-cat-err" message={fieldErrors.category} />
+          {categoriesError && categories.length === 0 && (
+            <p role="alert" className="text-xs text-destructive">{categoriesError}</p>
+          )}
         </div>
         <div className="space-y-2">
           <Label htmlFor="prod-price">Price (USD)</Label>

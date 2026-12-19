@@ -53,7 +53,7 @@ const STEPS = [
   {
     icon: Rocket,
     title: "Earn",
-    text: "Go live to thousands of builders and keep 90% of every verified sale.",
+    text: "Go live to builders and keep 90% of every verified sale.",
   },
 ];
 

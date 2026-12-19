@@ -5,6 +5,7 @@ import { ArrowRight, BadgeCheck, Globe, HeartHandshake, Lightbulb, Users } from 
 import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
 import { Button } from "@/components/ui/button";
+import { getMarketplaceStats } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "About Us",
@@ -12,12 +13,6 @@ export const metadata: Metadata = {
     "PixelMart is a curated multi-vendor marketplace where independent creators sell verified digital products to builders worldwide.",
 };
 
-const STATS = [
-  { value: "12.4k+", label: "Digital products" },
-  { value: "3.2k+", label: "Verified creators" },
-  { value: "48k+", label: "Downloads delivered" },
-  { value: "90%", label: "Creator revenue share" },
-];
 
 const VALUES = [
   {
@@ -42,7 +37,20 @@ const VALUES = [
   },
 ];
 
-export default function AboutPage() {
+export const revalidate = 60;
+
+export default async function AboutPage() {
+  // Live totals from the database; "—" when a count can't be loaded. The 90% share is
+  // the platform's fixed commission policy (10% platform fee), not a statistic.
+  const live = await getMarketplaceStats();
+  const show = (n: number | null) => (n == null ? "—" : n.toLocaleString("en-US"));
+  const STATS = [
+    { value: show(live.products), label: "Approved products" },
+    { value: show(live.sellers), label: "Active creators" },
+    { value: show(live.categories), label: "Product categories" },
+    { value: "90%", label: "Creator revenue share" },
+  ];
+
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 sm:py-16">
       {/* Hero */}
@@ -113,7 +121,7 @@ export default function AboutPage() {
                 the overwhelming majority of what they earn.
               </p>
               <p>
-                Today, thousands of designers, founders, and frontend engineers use PixelMart to
+                Today, designers, founders, and frontend engineers use PixelMart to
                 ship interfaces faster, while independent studios build sustainable businesses
                 selling their best work.
               </p>

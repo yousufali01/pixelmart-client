@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { Check, FileBox, ShieldCheck } from "lucide-react";
+import { Check, FileBox } from "lucide-react";
 
 import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -81,19 +81,12 @@ export function ProductTabs({ product }: { product: Product }) {
         {active === "Files & license" && (
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
             <div>
-              <dt className="text-muted-foreground">Formats</dt>
-              <dd className="mt-0.5 font-semibold">{product.formats.join(", ")}</dd>
+              <dt className="text-muted-foreground">File type</dt>
+              <dd className="mt-0.5 font-semibold">{product.formats.length > 0 ? product.formats.join(", ") : "Not specified"}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">File size</dt>
-              <dd className="mt-0.5 font-semibold">{product.fileSize}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">License</dt>
-              <dd className="mt-0.5 flex items-center gap-1.5 font-semibold">
-                <ShieldCheck className="h-4 w-4 text-mint" />
-                {product.license}
-              </dd>
+              <dd className="mt-0.5 font-semibold">{product.fileSize || "Not specified"}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Version</dt>

@@ -6,7 +6,6 @@ import { MotionSection } from "@/components/shared/MotionSection";
 import { SectionHeading } from "@/components/shared/SectionHeading";
 import { Button } from "@/components/ui/button";
 import { getCategoryCards, type CategoryCard } from "@/lib/api";
-import { CATEGORIES } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
 const MAX_CARDS = 6;
@@ -31,20 +30,10 @@ const ACCENTS = [
 
 export async function CategoryGrid() {
   const result = await getCategoryCards();
-  // Live categories (most products first). If the API is unreachable, the built-in
-  // navigation entries (same slugs as the backend) are shown without product counts.
-  const cards: (Omit<CategoryCard, "productCount"> & { productCount: number | null })[] =
-    result.ok && result.data.length > 0
-      ? [...result.data]
-          .sort((a, b) => b.productCount - a.productCount)
-          .slice(0, MAX_CARDS)
-      : CATEGORIES.slice(0, MAX_CARDS).map((c) => ({
-          slug: c.id,
-          name: c.name,
-          description: c.description,
-          icon: c.icon,
-          productCount: null,
-        }));
+  // Live categories only (most products first); errors and empty results get their own states.
+  const cards: (Omit<CategoryCard, "productCount"> & { productCount: number | null })[] = result.ok
+    ? [...result.data].sort((a, b) => b.productCount - a.productCount).slice(0, MAX_CARDS)
+    : [];
 
   return (
     <MotionSection className="mx-auto w-full max-w-7xl px-4 sm:px-6">
@@ -61,6 +50,15 @@ export async function CategoryGrid() {
           </Button>
         }
       />
+
+      {cards.length === 0 && (
+        <p
+          role={result.ok ? undefined : "alert"}
+          className="rounded-2xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground"
+        >
+          {result.ok ? "No categories are available yet." : "Categories couldn't be loaded right now. Please refresh to try again."}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
         {cards.map((category, i) => {

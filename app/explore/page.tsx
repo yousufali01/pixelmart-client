@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import { CatalogView } from "@/components/explore/CatalogView";
 import type { CategoryChip } from "@/components/explore/ExploreFilters";
 import { getCategories } from "@/lib/api";
-import { CATEGORIES } from "@/lib/data";
 import { parseExploreQuery, type ExploreSearchParams } from "@/lib/explore-query";
 
 export const metadata: Metadata = {
@@ -20,12 +19,10 @@ export default async function ExplorePage({
   const query = parseExploreQuery(await searchParams);
   const categoriesResult = await getCategories();
 
-  // Live categories from the API; the built-in navigation labels (same slugs as the
-  // backend seed) are only used to keep the chips usable if that request fails.
-  const categories: CategoryChip[] =
-    categoriesResult.ok && categoriesResult.data.length > 0
-      ? categoriesResult.data.map((c) => ({ slug: c.slug, name: c.name }))
-      : CATEGORIES.map((c) => ({ slug: c.id, name: c.name }));
+  // Category chips come only from the database; none are shown if that request fails.
+  const categories: CategoryChip[] = categoriesResult.ok
+    ? categoriesResult.data.map((c) => ({ slug: c.slug, name: c.name }))
+    : [];
 
   return (
     <CatalogView

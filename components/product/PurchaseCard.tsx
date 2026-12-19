@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeCheck, Bolt, ShieldCheck, Zap } from "lucide-react";
+import { Bolt, ShieldCheck, Zap } from "lucide-react";
 
 import { AddToCartButton } from "@/components/product/AddToCartButton";
 import { Avatar } from "@/components/product/Avatar";
@@ -7,9 +7,9 @@ import { RatingStars } from "@/components/product/RatingStars";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatCompact, formatPrice } from "@/lib/format";
-import type { Creator, Product } from "@/lib/types";
+import type { Product } from "@/lib/types";
 
-export function PurchaseCard({ product, creator }: { product: Product; creator?: Creator }) {
+export function PurchaseCard({ product }: { product: Product }) {
   const discount =
     product.originalPrice && product.originalPrice > product.price
       ? Math.round((1 - product.price / product.originalPrice) * 100)
@@ -84,17 +84,14 @@ export function PurchaseCard({ product, creator }: { product: Product; creator?:
       {product.creator && (
         <div className="flex items-center gap-3 border-t border-border pt-4">
           <Avatar
-            initials={creator?.initials ?? product.creator.slice(0, 2).toUpperCase()}
-            tone={creator?.tone ?? "violet"}
+            initials={product.creator.slice(0, 2).toUpperCase()}
+            tone="violet"
             className="h-11 w-11"
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs text-muted-foreground">Sold by</p>
             <p className="flex items-center gap-1 text-sm font-semibold">
               <span className="truncate">{product.creator}</span>
-              {creator?.verified && (
-                <BadgeCheck className="h-4 w-4 shrink-0 text-primary" aria-label="Verified" />
-              )}
             </p>
           </div>
           {product.sellerId && (
