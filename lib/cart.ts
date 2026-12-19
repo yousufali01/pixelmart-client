@@ -12,10 +12,29 @@ export interface CartItem {
   originalPrice?: number;
   category: string;
   quantity: number;
+  /** Units available. Falls back to the per-item cap when the API omits it. */
+  stock?: number;
 }
 
 const STORAGE_KEY = "pixelmart_cart_v1";
 const CART_EVENT = "pixelmart-cart-updated";
+
+/** Cart quantities can never drop below one. */
+export const MIN_CART_QUANTITY = 1;
+/** Existing per-item cap used when the catalog does not report stock. */
+export const DEFAULT_MAX_CART_QUANTITY = 10;
+
+/** Highest quantity allowed for an item (available stock, otherwise the cap). */
+export function getCartItemMaxQuantity(item: Pick<CartItem, "stock">): number {
+  const stock = Number(item.stock);
+  if (Number.isFinite(stock) && stock >= MIN_CART_QUANTITY) return Math.floor(stock);
+  return DEFAULT_MAX_CART_QUANTITY;
+}
+
+function clampQuantity(quantity: number, item: Pick<CartItem, "stock">): number {
+  if (!Number.isFinite(quantity)) return MIN_CART_QUANTITY;
+  return Math.min(getCartItemMaxQuantity(item), Math.max(MIN_CART_QUANTITY, Math.round(quantity)));
+}
 
 function readStorage(): CartItem[] {
   if (typeof window === "undefined") return [];
@@ -43,11 +62,28 @@ export function addToCart(item: Omit<CartItem, "quantity">) {
   const items = readStorage();
   const existing = items.find((i) => i.slug === item.slug);
   if (existing) {
-    existing.quantity = Math.min(10, existing.quantity + 1);
-    writeStorage([...items]);
+    const next: CartItem = { ...existing, ...item, quantity: existing.quantity + 1 };
+    next.quantity = clampQuantity(next.quantity, next);
+    writeStorage(items.map((i) => (i.slug === item.slug ? next : i)));
   } else {
-    writeStorage([...items, { ...item, quantity: 1 }]);
+    const next: CartItem = { ...item, quantity: MIN_CART_QUANTITY };
+    next.quantity = clampQuantity(next.quantity, next);
+    writeStorage([...items, next]);
   }
+}
+
+/** Sets an item's quantity, clamped between 1 and its available stock. */
+export function updateCartQuantity(slug: string, quantity: number) {
+  const items = readStorage();
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.slug !== slug) return item;
+    const clamped = clampQuantity(quantity, item);
+    if (clamped === item.quantity) return item;
+    changed = true;
+    return { ...item, quantity: clamped };
+  });
+  if (changed) writeStorage(next);
 }
 
 export function removeFromCart(slug: string) {
@@ -102,6 +138,7 @@ export function useCart() {
     total,
     count,
     addItem: addToCart,
+    updateQuantity: updateCartQuantity,
     removeItem: removeFromCart,
     clear: clearCart,
   };

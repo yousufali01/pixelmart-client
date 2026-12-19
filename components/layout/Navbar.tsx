@@ -10,12 +10,14 @@ import {
   LogOut,
   Menu,
   ShieldCheck,
+  ShoppingBag,
   Store,
   User,
   Zap,
 } from "lucide-react";
 
 import { Logo } from "@/components/brand/Logo";
+import { useCartDrawer } from "@/components/cart/CartProvider";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +45,7 @@ import {
   type AuthUser,
 } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
+import { useCart } from "@/lib/cart";
 import { useToast } from "@/providers/ToastProvider";
 
 const NAV_LINKS = [
@@ -76,6 +79,8 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { toast } = useToast();
+  const { count } = useCart();
+  const { openCart } = useCartDrawer();
   const reduceMotion = useReducedMotion();
   const [open, setOpen] = React.useState(false);
   const [signingOut, setSigningOut] = React.useState(false);
@@ -118,6 +123,24 @@ export function Navbar() {
     }
     return [{ href: "/dashboard/buyer", label: "Buyer Dashboard", icon: LayoutDashboard }];
   }, [user, role]);
+
+  const cartButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      onClick={openCart}
+      aria-label={`Open cart${count > 0 ? ` (${count} item${count === 1 ? "" : "s"})` : ""}`}
+      className="relative rounded-full"
+    >
+      <ShoppingBag className="h-4 w-4" />
+      {count > 0 && (
+        <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-foreground shadow-sm">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </Button>
+  );
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-border/70 bg-background/80 shadow-[0_1px_0_0_hsl(var(--border)/0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
@@ -186,6 +209,7 @@ export function Navbar() {
           )}
 
           <ThemeToggle />
+          {cartButton}
 
           {isPending ? (
             <div className="h-9 w-40 animate-pulse rounded-full bg-muted" />
@@ -264,6 +288,7 @@ export function Navbar() {
         {/* Mobile actions */}
         <div className="flex items-center gap-1 lg:hidden">
           <ThemeToggle />
+          {cartButton}
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Open menu">

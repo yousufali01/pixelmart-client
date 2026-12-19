@@ -47,6 +47,8 @@ export interface Product {
   category: CategoryId | (string & {});
   price: number;
   originalPrice?: number;
+  /** Units available in the catalog, when reported by the API. */
+  stock?: number;
   rating: number;
   reviews: number;
   sales: number;
@@ -170,6 +172,8 @@ export interface ApiPublicProduct {
   price: number;
   currency: string;
   salePrice: number | null;
+  /** Optional inventory figure; not every backend deployment exposes it. */
+  stock?: number | null;
   thumbnailUrl: string;
   galleryUrls: string[];
   previewUrl: string | null;

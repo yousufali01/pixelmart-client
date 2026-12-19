@@ -12,6 +12,7 @@ export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
     .map((p) => p.trim())
     .filter(Boolean);
   const sizeBytes = raw.fileSummary?.totalSizeBytes ?? 0;
+  const stock = Number(raw.stock);
   const formats = [
     ...new Set(
       (raw.files ?? [])
@@ -29,6 +30,7 @@ export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
     category: String(raw.category || ""),
     price: hasSale ? Number(raw.salePrice) : basePrice,
     originalPrice: hasSale ? basePrice : undefined,
+    stock: Number.isFinite(stock) && stock >= 1 ? Math.floor(stock) : undefined,
     rating: Number(raw.rating?.avg ?? 0),
     reviews: Number(raw.rating?.count ?? 0),
     sales: Number(raw.stats?.salesCount ?? 0),
