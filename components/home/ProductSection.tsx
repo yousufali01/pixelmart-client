@@ -88,6 +88,8 @@ export function ProductSection({
                   <div className="relative overflow-hidden">
                     <ProductArt
                       category={product.category}
+                      imageUrl={product.thumbnailUrl}
+                      alt={product.title}
                       shape="block"
                       className="rounded-none transition-transform duration-500 group-hover:scale-[1.04]"
                     />
@@ -183,7 +185,7 @@ export function ProductSection({
                     </div>
 
                     <span className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary opacity-80 transition-opacity group-hover:opacity-100">
-                      View details
+                      View Details
                       <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
                     </span>
                   </div>

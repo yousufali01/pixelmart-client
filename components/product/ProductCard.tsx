@@ -4,6 +4,7 @@ import { BadgeCheck, TrendingUp } from "lucide-react";
 import { Avatar } from "@/components/product/Avatar";
 import { ProductArt } from "@/components/product/ProductArt";
 import { RatingStars } from "@/components/product/RatingStars";
+import { Button } from "@/components/ui/button";
 import { CATEGORIES, MOCK_CREATORS } from "@/lib/data";
 import { formatCompact, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -31,18 +32,21 @@ export function ProductCard({ product, creator, className }: ProductCardProps) {
   const c = creator ?? findCreator(product.creator);
 
   return (
-    <Link
-      href={`/product/${product.slug}`}
+    <article
       className={cn(
         "group flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-card transition-all duration-300 hover:-translate-y-1.5 hover:border-primary/30 hover:shadow-card-hover",
         className
       )}
     >
-      <ProductArt
-        category={product.category}
-        label={product.originalPrice ? "Sale" : product.trending ? "Trending" : undefined}
-        className="transition-transform duration-500 group-hover:scale-[1.03]"
-      />
+      <Link href={`/product/${product.slug}`} aria-label={`${product.title} details`} className="block">
+        <ProductArt
+          category={product.category}
+          imageUrl={product.thumbnailUrl}
+          alt={product.title}
+          label={product.originalPrice ? "Sale" : product.trending ? "Trending" : undefined}
+          className="transition-transform duration-500 group-hover:scale-[1.03]"
+        />
+      </Link>
 
       <div className="flex flex-1 flex-col gap-2.5 p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
@@ -58,7 +62,7 @@ export function ProductCard({ product, creator, className }: ProductCardProps) {
         </div>
 
         <h3 className="font-display text-base font-semibold leading-snug transition-colors group-hover:text-primary sm:text-lg">
-          {product.title}
+          <Link href={`/product/${product.slug}`}>{product.title}</Link>
         </h3>
         <p className="line-clamp-1 text-sm text-muted-foreground">{product.subtitle}</p>
 
@@ -88,7 +92,11 @@ export function ProductCard({ product, creator, className }: ProductCardProps) {
             </span>
           </span>
         </div>
+
+        <Button asChild variant="outline" size="sm" className="mt-1 w-full">
+          <Link href={`/product/${product.slug}`}>View Details</Link>
+        </Button>
       </div>
-    </Link>
+    </article>
   );
 }

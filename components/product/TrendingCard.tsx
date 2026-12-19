@@ -34,6 +34,8 @@ export function TrendingCard({ product, rank, className }: TrendingCardProps) {
         <span className="overflow-hidden rounded-xl">
           <ProductThumb
             category={product.category}
+            imageUrl={product.thumbnailUrl}
+            alt={product.title}
             className="h-16 w-16 transition-transform duration-300 group-hover:scale-105"
           />
         </span>

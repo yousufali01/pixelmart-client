@@ -209,6 +209,8 @@ export function Hero({ spotlight }: { spotlight?: Product }) {
             >
               <ProductArt
                 category={spotlight.category}
+                imageUrl={spotlight.thumbnailUrl}
+                alt={spotlight.title}
                 label={spotlight.featured ? "Featured" : undefined}
                 shape="block"
                 className="rounded-b-none"

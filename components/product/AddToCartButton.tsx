@@ -24,6 +24,7 @@ export function AddToCartButton({ product }: { product: Product }) {
       price: product.price,
       originalPrice: product.originalPrice,
       category: product.category,
+      thumbnailUrl: product.thumbnailUrl,
       stock: product.stock,
     });
     if (result.added) {

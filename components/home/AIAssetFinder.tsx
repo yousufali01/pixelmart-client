@@ -283,7 +283,7 @@ export function AIAssetFinder() {
                           title={reason || product.title}
                           className="group flex items-center gap-3 rounded-xl border border-border/70 bg-background p-3 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card"
                         >
-                          <ProductThumb category={product.category} className="h-12 w-12 shrink-0" />
+                          <ProductThumb category={product.category} imageUrl={product.thumbnailUrl} alt={product.title} className="h-12 w-12 shrink-0" />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-semibold transition-colors group-hover:text-primary">
                               {product.title}

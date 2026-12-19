@@ -73,7 +73,7 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
 
                 return (
                   <li key={item.slug} className="flex gap-3 py-4 first:pt-0 last:pb-0">
-                    <ProductThumb category={item.category} className="h-16 w-16 shrink-0" />
+                    <ProductThumb category={item.category} imageUrl={item.thumbnailUrl} alt={item.title} className="h-16 w-16 shrink-0" />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">

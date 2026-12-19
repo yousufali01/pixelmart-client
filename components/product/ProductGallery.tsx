@@ -22,9 +22,18 @@ const SHOTS: { label: string; gradient: string }[] = [
   },
 ];
 
-export function ProductGallery({ category, title }: { category: string; title: string }) {
+export function ProductGallery({
+  category,
+  title,
+  images = [],
+}: {
+  category: string;
+  title: string;
+  images?: string[];
+}) {
   const [active, setActive] = React.useState(0);
   const shot = SHOTS[active];
+  const activeImage = images[active] ?? images[0];
 
   return (
     <div>
@@ -39,6 +48,8 @@ export function ProductGallery({ category, title }: { category: string; title: s
         >
           <ProductArt
             category={category}
+            imageUrl={activeImage}
+            alt={`${title} preview`}
             label={shot.label}
             shape="block"
             className={cn("rounded-none aspect-[16/10]", shot.gradient)}
@@ -63,6 +74,8 @@ export function ProductGallery({ category, title }: { category: string; title: s
           >
             <ProductArt
               category={category}
+              imageUrl={images[i] ?? images[0]}
+              alt={`${title} preview ${i + 1}`}
               shape="block"
               className={cn("rounded-none aspect-[16/10] !h-full", thumb.gradient)}
               iconClassName="!h-8 !w-8"

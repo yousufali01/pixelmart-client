@@ -33,6 +33,8 @@ export function normalizeProduct(raw: Partial<ApiPublicProduct>): Product {
     price: hasSale ? Number(raw.salePrice) : basePrice,
     originalPrice: hasSale ? basePrice : undefined,
     stock,
+    thumbnailUrl: String(raw.thumbnailUrl || ""),
+    galleryUrls: Array.isArray(raw.galleryUrls) ? raw.galleryUrls.map(String).filter(Boolean) : [],
     rating: Number(raw.rating?.avg ?? 0),
     reviews: Number(raw.rating?.count ?? 0),
     sales: Number(raw.stats?.salesCount ?? 0),

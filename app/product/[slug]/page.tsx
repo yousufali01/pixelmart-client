@@ -72,7 +72,13 @@ export default async function ProductPage({
       <div className="mt-6 grid grid-cols-1 gap-10 lg:grid-cols-[1fr_360px]">
         {/* Main */}
         <div className="min-w-0">
-          <ProductGallery category={product.category} title={product.title} />
+          <ProductGallery
+            category={product.category}
+            title={product.title}
+            images={[product.thumbnailUrl, ...(product.galleryUrls ?? [])].filter(
+              (url): url is string => Boolean(url)
+            )}
+          />
 
           <div className="mt-7">
             <div className="flex flex-wrap items-center gap-2">

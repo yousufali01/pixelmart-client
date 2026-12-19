@@ -1,3 +1,6 @@
+"use client";
+
+import * as React from "react";
 import {
   Box,
   Code2,
@@ -33,6 +36,8 @@ function artFor(category: string): ArtStyle | undefined {
 
 interface ProductArtProps {
   category: string;
+  imageUrl?: string;
+  alt?: string;
   label?: string;
   /** "card" = rounded top only (inside card), "block" = fully rounded standalone */
   shape?: "card" | "block";
@@ -42,12 +47,16 @@ interface ProductArtProps {
 
 export function ProductArt({
   category,
+  imageUrl,
+  alt,
   label,
   shape = "card",
   className,
   iconClassName,
 }: ProductArtProps) {
   const { gradient, icon: Icon } = artFor(category) ?? ART["ui-kits"];
+  const [failed, setFailed] = React.useState(false);
+  const showImage = Boolean(imageUrl) && !failed;
 
   return (
     <div
@@ -58,33 +67,45 @@ export function ProductArt({
         className
       )}
     >
-      {/* pixel grid */}
-      <div
-        aria-hidden
-        className="absolute inset-0 opacity-[0.18] [background-image:linear-gradient(rgba(255,255,255,0.35)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.35)_1px,transparent_1px)] [background-size:32px_32px]"
-      />
-      {/* glow */}
-      <div
-        aria-hidden
-        className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/25 blur-2xl"
-      />
-      {/* floating pixels */}
-      <div aria-hidden className="absolute left-4 top-4 flex flex-col gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-[3px] bg-white/70" />
-        <span className="ml-3 h-2 w-2 rounded-[3px] bg-white/45" />
-      </div>
-      <span aria-hidden className="absolute bottom-4 right-4 h-3 w-3 rounded-[4px] bg-mint/90" />
-
-      <div className="absolute inset-0 flex items-center justify-center">
-        <Icon
-          className={cn(
-            "h-20 w-20 text-white/95 drop-shadow-[0_10px_24px_rgba(16,21,43,0.45)] sm:h-24 sm:w-24",
-            iconClassName
-          )}
-          strokeWidth={1.4}
-          aria-hidden
+      {showImage ? (
+        <img
+          src={imageUrl}
+          alt={alt || label || "Product preview"}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
         />
-      </div>
+      ) : (
+        <>
+          {/* pixel grid */}
+          <div
+            aria-hidden
+            className="absolute inset-0 opacity-[0.18] [background-image:linear-gradient(rgba(255,255,255,0.35)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.35)_1px,transparent_1px)] [background-size:32px_32px]"
+          />
+          {/* glow */}
+          <div
+            aria-hidden
+            className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/25 blur-2xl"
+          />
+          {/* floating pixels */}
+          <div aria-hidden className="absolute left-4 top-4 flex flex-col gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-[3px] bg-white/70" />
+            <span className="ml-3 h-2 w-2 rounded-[3px] bg-white/45" />
+          </div>
+          <span aria-hidden className="absolute bottom-4 right-4 h-3 w-3 rounded-[4px] bg-mint/90" />
+
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Icon
+              className={cn(
+                "h-20 w-20 text-white/95 drop-shadow-[0_10px_24px_rgba(16,21,43,0.45)] sm:h-24 sm:w-24",
+                iconClassName
+              )}
+              strokeWidth={1.4}
+              aria-hidden
+            />
+          </div>
+        </>
+      )}
 
       {label && (
         <span className="absolute left-3 top-3 rounded-full bg-black/30 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">
@@ -95,26 +116,41 @@ export function ProductArt({
   );
 }
 
-/** Small square art for thumbnails / trending rows */
+/** Small square image for cart / trending rows */
 export function ProductThumb({
   category,
+  imageUrl,
+  alt,
   className,
 }: {
   category: string;
+  imageUrl?: string;
+  alt?: string;
   className?: string;
 }) {
   const art = artFor(category);
   const { icon: Icon } = art ?? ART["ui-kits"];
+  const [failed, setFailed] = React.useState(false);
+  const showImage = Boolean(imageUrl) && !failed;
   return (
     <span
       className={cn(
-        "inline-flex items-center justify-center overflow-hidden rounded-xl",
+        "relative inline-flex items-center justify-center overflow-hidden rounded-xl",
         art ? "bg-gradient-to-br " + art.gradient : "bg-primary",
         className ?? "h-16 w-16"
       )}
-      aria-hidden
     >
-      <Icon className="h-7 w-7 text-white" strokeWidth={1.6} />
+      {showImage ? (
+        <img
+          src={imageUrl}
+          alt={alt || "Product thumbnail"}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : (
+        <Icon className="h-7 w-7 text-white" strokeWidth={1.6} aria-hidden />
+      )}
     </span>
   );
 }

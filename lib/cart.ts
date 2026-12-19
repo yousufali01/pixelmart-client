@@ -11,6 +11,7 @@ export interface CartItem {
   /** Regular price when the item was on sale; used to show the discount. */
   originalPrice?: number;
   category: string;
+  thumbnailUrl?: string;
   quantity: number;
   /** Units available. Falls back to the per-item cap when the API omits it. */
   stock?: number;
@@ -131,7 +132,7 @@ export function removePurchasedFromCart(productIds: string[]) {
 export function updateCartPrices(
   updates: Record<
     string,
-    { price: number; originalPrice?: number; title?: string; stock?: number | null }
+    { price: number; originalPrice?: number; title?: string; stock?: number | null; thumbnailUrl?: string }
   >
 ) {
   const items = readStorage();
@@ -146,7 +147,8 @@ export function updateCartPrices(
           ? undefined
           : Math.max(0, Math.floor(Number(u.stock)));
     const nextTitle = u.title || i.title;
-    const nextItem: CartItem = { ...i, price: u.price, originalPrice: u.originalPrice, title: nextTitle, stock: nextStock };
+    const nextThumbnailUrl = u.thumbnailUrl || i.thumbnailUrl;
+    const nextItem: CartItem = { ...i, price: u.price, originalPrice: u.originalPrice, title: nextTitle, stock: nextStock, thumbnailUrl: nextThumbnailUrl };
     if (getCartItemMaxQuantity(nextItem) >= MIN_CART_QUANTITY) {
       nextItem.quantity = clampQuantity(i.quantity, nextItem);
     }
@@ -155,6 +157,7 @@ export function updateCartPrices(
       nextItem.originalPrice === i.originalPrice &&
       nextItem.title === i.title &&
       nextItem.stock === i.stock &&
+      nextItem.thumbnailUrl === i.thumbnailUrl &&
       nextItem.quantity === i.quantity
     ) {
       return i;

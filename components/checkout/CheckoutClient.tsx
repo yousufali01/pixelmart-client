@@ -56,6 +56,7 @@ function livePrice(product: RecordItem): {
   originalPrice?: number;
   title?: string;
   stock?: number | null;
+  thumbnailUrl?: string;
 } | null {
   const base = Number(product.price);
   if (!Number.isFinite(base)) return null;
@@ -72,6 +73,7 @@ function livePrice(product: RecordItem): {
     originalPrice: onSale ? base : undefined,
     title: String(product.title ?? "") || undefined,
     stock,
+    thumbnailUrl: String(product.thumbnailUrl ?? "") || undefined,
   };
 }
 
@@ -96,6 +98,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
           price: directProduct.price,
           originalPrice: directProduct.originalPrice,
           category: directProduct.category,
+          thumbnailUrl: directProduct.thumbnailUrl,
           quantity: 1,
           stock: directProduct.stock,
         },
@@ -125,7 +128,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
     (async () => {
       const updates: Record<
         string,
-        { price: number; originalPrice?: number; title?: string; stock?: number | null }
+        { price: number; originalPrice?: number; title?: string; stock?: number | null; thumbnailUrl?: string }
       > = {};
       const missing: string[] = [];
       await Promise.all(

@@ -49,6 +49,9 @@ export interface Product {
   originalPrice?: number;
   /** Units available in the catalog, when reported by the API. */
   stock?: number;
+  /** Real product image URLs from the backend catalog. */
+  thumbnailUrl?: string;
+  galleryUrls?: string[];
   rating: number;
   reviews: number;
   sales: number;
