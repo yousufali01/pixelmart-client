@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Archive,
   Ban,
@@ -8,9 +9,13 @@ import {
   Check,
   CheckSquare,
   CreditCard,
+  Eye,
+  EyeOff,
   Loader2,
   MessageSquareWarning,
   Percent,
+  RotateCcw,
+  Search,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -30,7 +35,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  apiGetFirst,
+  ApiError,
   apiRequest,
   extractArray,
   formatDate,
@@ -46,6 +51,7 @@ import {
   normalizeProductStatus,
   rejectionReasonError,
 } from "@/lib/moderation";
+import { emptyMonths, fetchAllPages, lowerStatus, monthLabel } from "@/lib/seller-dashboard";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/providers/ToastProvider";
 
@@ -54,7 +60,63 @@ const PRODUCT_FILTERS: ProductFilter[] = ["pending_review", "approved", "rejecte
 
 type RecordItem = Record<string, unknown>;
 
-export function AdminDashboardClient({ adminName }: { adminName: string }) {
+/** Backend values (User.role / User.status / Order.status / Payment.status / Review.status). */
+const USER_ROLES = ["buyer", "seller", "admin"] as const;
+const USER_STATUSES = ["active", "suspended"] as const;
+const APPLICATION_STATUSES = ["pending", "approved", "rejected", "withdrawn"] as const;
+const ORDER_STATUSES = ["pending", "paid", "failed", "cancelled", "refunded", "partially_refunded"] as const;
+const PAYMENT_STATUSES = ["requires_payment", "succeeded", "failed", "expired", "refunded", "partially_refunded"] as const;
+const REVIEW_STATUSES = ["published", "hidden"] as const;
+/** The backend's fixed platform fee (orderService / dashboardService use 10%). */
+const FIXED_COMMISSION_PERCENT = 10;
+
+const selectClass =
+  "h-9 rounded-xl border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+const textareaClass =
+  "w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+
+const isRouteMissing = (err: unknown) =>
+  err instanceof ApiError && err.status === 404 && /route not found/i.test(err.message);
+const errText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+const label = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+/** Human order number, or the last 8 characters of the id when there is none. */
+function orderNo(row: Record<string, unknown>, fallbackId: unknown = row.id ?? row._id): string {
+  return row.orderNumber ? String(row.orderNumber) : String(fallbackId ?? "").slice(-8);
+}
+
+/** Provider reference as the server sends it: already masked (e.g. "pi_…4242"). */
+function refOf(p: Record<string, unknown>): string {
+  return String(p.paymentIntentRef ?? p.checkoutRef ?? "—");
+}
+
+/**
+ * Confirmation dialog shared by user, application, payment and review actions.
+ * `reasonRule` returns an error message for the entered reason, or null.
+ */
+interface ReasonDialogState {
+  key: string;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  reasonLabel?: string;
+  reasonPlaceholder?: string;
+  reasonRule?: (reason: string) => string | null;
+  amount?: { max: number; label: string };
+  run: (input: { reason: string; amount?: number }) => Promise<void>;
+}
+
+/** At least 10 characters and 2 words, for review moderation and refunds. */
+function shortReasonError(reason: string): string | null {
+  const r = reason.trim();
+  if (r.length < 10) return "Please give a reason of at least 10 characters.";
+  if (r.length > 500) return "Keep the reason under 500 characters.";
+  if ((r.match(/\p{L}{2,}/gu) ?? []).length < 2) return "Please describe the reason in words.";
+  return null;
+}
+
+export function AdminDashboardClient({ adminId, adminName }: { adminId?: string; adminName: string }) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState("overview");
 
@@ -66,11 +128,17 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const [users, setUsers] = React.useState<RecordItem[]>([]);
   const [usersLoading, setUsersLoading] = React.useState(true);
   const [usersError, setUsersError] = React.useState<string | null>(null);
+  const [userQuery, setUserQuery] = React.useState("");
+  const [userSearch, setUserSearch] = React.useState("");
+  const [userRole, setUserRole] = React.useState("all");
+  const [userStatus, setUserStatus] = React.useState("all");
 
   // Seller Applications
   const [applications, setApplications] = React.useState<RecordItem[]>([]);
   const [appsLoading, setAppsLoading] = React.useState(true);
   const [appsError, setAppsError] = React.useState<string | null>(null);
+  const [appStatus, setAppStatus] = React.useState("pending");
+  const [pendingApps, setPendingApps] = React.useState<number | null>(null);
 
   // Product Approvals
   const [products, setProducts] = React.useState<RecordItem[]>([]);
@@ -83,22 +151,37 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const [orders, setOrders] = React.useState<RecordItem[]>([]);
   const [ordersLoading, setOrdersLoading] = React.useState(true);
   const [ordersError, setOrdersError] = React.useState<string | null>(null);
+  const [ordersUnavailable, setOrdersUnavailable] = React.useState(false);
+  const [orderQuery, setOrderQuery] = React.useState("");
+  const [orderSearch, setOrderSearch] = React.useState("");
+  const [orderStatus, setOrderStatus] = React.useState("all");
+  const [orderFrom, setOrderFrom] = React.useState("");
+  const [orderTo, setOrderTo] = React.useState("");
+  const [orderDetail, setOrderDetail] = React.useState<RecordItem | null>(null);
+  const [orderDetailLoading, setOrderDetailLoading] = React.useState(false);
+  const [orderDetailError, setOrderDetailError] = React.useState<string | null>(null);
 
   // Payments
   const [payments, setPayments] = React.useState<RecordItem[]>([]);
   const [paymentsLoading, setPaymentsLoading] = React.useState(true);
   const [paymentsError, setPaymentsError] = React.useState<string | null>(null);
+  const [paymentsUnavailable, setPaymentsUnavailable] = React.useState(false);
+  const [paymentStatus, setPaymentStatus] = React.useState("all");
+  const [paymentQuery, setPaymentQuery] = React.useState("");
+  const [paymentSearch, setPaymentSearch] = React.useState("");
+  const [paymentNeedsReview, setPaymentNeedsReview] = React.useState(false);
+  const [paymentDetail, setPaymentDetail] = React.useState<RecordItem | null>(null);
 
-  // Commission
-  const [commissionRate, setCommissionRate] = React.useState("10");
+  // Commission (read-only)
+  const [commission, setCommission] = React.useState<RecordItem | null>(null);
   const [commissionLoading, setCommissionLoading] = React.useState(true);
-  const [commissionSaving, setCommissionSaving] = React.useState(false);
-  const [commissionMsg, setCommissionMsg] = React.useState<string | null>(null);
 
   // Reviews Moderation
   const [reviews, setReviews] = React.useState<RecordItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = React.useState(true);
   const [reviewsError, setReviewsError] = React.useState<string | null>(null);
+  const [reviewStatus, setReviewStatus] = React.useState("all");
+  const [reviewRating, setReviewRating] = React.useState("all");
 
   // Product moderation modals
   const [rejectTarget, setRejectTarget] = React.useState<RecordItem | null>(null);
@@ -111,11 +194,21 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
   const [dialogError, setDialogError] = React.useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = React.useState<string | null>(null);
 
+  // Shared reason / confirmation dialog
+  const [reasonDialog, setReasonDialog] = React.useState<ReasonDialogState | null>(null);
+  const [reasonText, setReasonText] = React.useState("");
+  const [reasonAmount, setReasonAmount] = React.useState("");
+  const [reasonTouched, setReasonTouched] = React.useState(false);
+  const [reasonBusy, setReasonBusy] = React.useState(false);
+  const [reasonError, setReasonError] = React.useState<string | null>(null);
+
+  /* ------------------------------------------------------------ loaders */
+
   const loadOverview = React.useCallback(async () => {
     setOverviewLoading(true);
     try {
-      const res = await apiGetFirst<RecordItem>(["/admin/stats", "/dashboard/admin", "/admin/overview"]);
-      setOverview(res.data);
+      const res = await apiRequest<RecordItem>("/dashboard/admin");
+      setOverview(res.data ?? null);
     } catch {
       setOverview(null);
     } finally {
@@ -127,27 +220,36 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     setUsersLoading(true);
     setUsersError(null);
     try {
-      const res = await apiRequest<unknown>("/admin/users");
-      setUsers(extractArray(res.data));
+      const params = new URLSearchParams();
+      if (userSearch) params.set("q", userSearch);
+      if (userRole !== "all") params.set("role", userRole);
+      if (userStatus !== "all") params.set("status", userStatus);
+      setUsers(await fetchAllPages(`/admin/users${params.size ? `?${params}` : ""}`));
     } catch (err) {
-      setUsersError(err instanceof Error ? err.message : "Failed to load users.");
+      setUsersError(errText(err, "Failed to load users."));
     } finally {
       setUsersLoading(false);
     }
-  }, []);
+  }, [userSearch, userRole, userStatus]);
 
   const loadApplications = React.useCallback(async () => {
     setAppsLoading(true);
     setAppsError(null);
     try {
-      const res = await apiGetFirst<unknown>(["/seller-applications", "/admin/seller-applications"]);
-      setApplications(extractArray(res.data));
+      const params = appStatus === "all" ? "" : `?status=${appStatus}`;
+      const [list, pending] = await Promise.all([
+        fetchAllPages(`/seller-applications${params}`),
+        apiRequest<unknown>("/seller-applications?status=pending&limit=1"),
+      ]);
+      setApplications(list);
+      const counts = pending.meta?.statusCounts as Record<string, number> | undefined;
+      setPendingApps(Number(counts?.pending ?? pending.meta?.total ?? extractArray(pending.data).length));
     } catch (err) {
-      setAppsError(err instanceof Error ? err.message : "Failed to load seller applications.");
+      setAppsError(errText(err, "Failed to load seller applications."));
     } finally {
       setAppsLoading(false);
     }
-  }, []);
+  }, [appStatus]);
 
   const loadProducts = React.useCallback(async () => {
     setProductsLoading(true);
@@ -160,7 +262,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       const counts = res.meta?.statusCounts;
       setProductCounts(counts ?? null);
     } catch (err) {
-      setProductsError(err instanceof Error ? err.message : "Failed to load products.");
+      setProductsError(errText(err, "Failed to load products."));
     } finally {
       setProductsLoading(false);
     }
@@ -170,40 +272,55 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     setOrdersLoading(true);
     setOrdersError(null);
     try {
-      const res = await apiRequest<unknown>("/admin/orders");
-      setOrders(extractArray(res.data));
+      const params = new URLSearchParams();
+      if (orderSearch) params.set("q", orderSearch);
+      if (orderStatus !== "all") params.set("status", orderStatus);
+      if (orderFrom) params.set("from", new Date(`${orderFrom}T00:00:00`).toISOString());
+      if (orderTo) params.set("to", new Date(`${orderTo}T23:59:59.999`).toISOString());
+      setOrders(await fetchAllPages(`/admin/orders${params.size ? `?${params}` : ""}`, 10));
+      setOrdersUnavailable(false);
     } catch (err) {
-      setOrdersError(err instanceof Error ? err.message : "Failed to load orders.");
+      if (isRouteMissing(err)) {
+        setOrdersUnavailable(true);
+        setOrders([]);
+      } else {
+        setOrdersError(errText(err, "Failed to load orders."));
+      }
     } finally {
       setOrdersLoading(false);
     }
-  }, []);
+  }, [orderSearch, orderStatus, orderFrom, orderTo]);
 
   const loadPayments = React.useCallback(async () => {
     setPaymentsLoading(true);
     setPaymentsError(null);
     try {
-      const res = await apiRequest<unknown>("/admin/payments");
-      setPayments(extractArray(res.data));
+      const params = new URLSearchParams();
+      if (paymentSearch) params.set("q", paymentSearch);
+      if (paymentStatus !== "all") params.set("status", paymentStatus);
+      if (paymentNeedsReview) params.set("needsReview", "true");
+      setPayments(await fetchAllPages(`/admin/payments${params.size ? `?${params}` : ""}`, 10));
+      setPaymentsUnavailable(false);
     } catch (err) {
-      setPaymentsError(err instanceof Error ? err.message : "Failed to load payments.");
+      if (isRouteMissing(err)) {
+        setPaymentsUnavailable(true);
+        setPayments([]);
+      } else {
+        setPaymentsError(errText(err, "Failed to load payments."));
+      }
     } finally {
       setPaymentsLoading(false);
     }
-  }, []);
+  }, [paymentSearch, paymentStatus, paymentNeedsReview]);
 
   const loadCommission = React.useCallback(async () => {
     setCommissionLoading(true);
     try {
-      const res = await apiGetFirst<RecordItem>(["/admin/commission", "/admin/settings"]);
-      const rate =
-        res.data?.commissionRate ??
-        res.data?.platformFeePercent ??
-        res.data?.rate ??
-        10;
-      setCommissionRate(String(rate));
+      const res = await apiRequest<RecordItem>("/admin/commission");
+      setCommission(res.data ?? null);
     } catch {
-      // Keep default 10 if endpoint returns empty
+      // No endpoint: the fixed backend rate is shown read-only.
+      setCommission(null);
     } finally {
       setCommissionLoading(false);
     }
@@ -213,65 +330,146 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     setReviewsLoading(true);
     setReviewsError(null);
     try {
-      const res = await apiRequest<unknown>("/admin/reviews");
-      setReviews(extractArray(res.data));
+      const params = new URLSearchParams();
+      if (reviewStatus !== "all") params.set("status", reviewStatus);
+      if (reviewRating !== "all") params.set("rating", reviewRating);
+      setReviews(await fetchAllPages(`/admin/reviews${params.size ? `?${params}` : ""}`, 10));
     } catch (err) {
-      setReviewsError(err instanceof Error ? err.message : "Failed to load reviews.");
+      setReviewsError(errText(err, "Failed to load reviews."));
     } finally {
       setReviewsLoading(false);
     }
-  }, []);
+  }, [reviewStatus, reviewRating]);
 
-  React.useEffect(() => {
-    void loadOverview();
-    void loadUsers();
-    void loadApplications();
-    void loadProducts();
-    void loadOrders();
-    void loadPayments();
-    void loadCommission();
-    void loadReviews();
-  }, [
-    loadOverview,
-    loadUsers,
-    loadApplications,
-    loadProducts,
-    loadOrders,
-    loadPayments,
-    loadCommission,
-    loadReviews,
-  ]);
+  React.useEffect(() => void loadOverview(), [loadOverview]);
+  React.useEffect(() => void loadUsers(), [loadUsers]);
+  React.useEffect(() => void loadApplications(), [loadApplications]);
+  React.useEffect(() => void loadProducts(), [loadProducts]);
+  React.useEffect(() => void loadOrders(), [loadOrders]);
+  React.useEffect(() => void loadPayments(), [loadPayments]);
+  React.useEffect(() => void loadCommission(), [loadCommission]);
+  React.useEffect(() => void loadReviews(), [loadReviews]);
 
-  const handleUserAction = async (userId: string, payload: Record<string, unknown>) => {
-    setActionBusyId(userId);
+  /* ------------------------------------------------------------ reason dialog */
+
+  const openReasonDialog = (state: ReasonDialogState) => {
+    setReasonDialog(state);
+    setReasonText("");
+    setReasonAmount(state.amount ? String(state.amount.max) : "");
+    setReasonTouched(false);
+    setReasonError(null);
+  };
+
+  const reasonProblem = reasonDialog?.reasonRule ? reasonDialog.reasonRule(reasonText) : null;
+  const amountProblem = (() => {
+    if (!reasonDialog?.amount) return null;
+    const n = Number(reasonAmount);
+    if (!Number.isFinite(n) || n <= 0) return "Enter an amount greater than 0.";
+    if (n > reasonDialog.amount.max + 1e-9) return `The most you can refund is ${formatMoney(reasonDialog.amount.max)}.`;
+    return null;
+  })();
+
+  const submitReasonDialog = async () => {
+    if (!reasonDialog) return;
+    setReasonTouched(true);
+    if (reasonProblem || amountProblem) return;
+    setReasonBusy(true);
+    setReasonError(null);
     try {
-      await apiRequest(`/admin/users/${userId}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
+      await reasonDialog.run({
+        reason: reasonText.trim(),
+        amount: reasonDialog.amount ? Math.round(Number(reasonAmount) * 100) / 100 : undefined,
       });
-      await loadUsers();
+      setReasonDialog(null);
     } catch (err) {
-      setUsersError(err instanceof Error ? err.message : "Failed to update user.");
+      setReasonError(errText(err, "The action failed."));
     } finally {
-      setActionBusyId(null);
+      setReasonBusy(false);
     }
   };
 
-  const handleApplicationDecision = async (appId: string, status: "APPROVED" | "REJECTED") => {
-    setActionBusyId(appId);
-    try {
-      const action = status === "APPROVED" ? "approve" : "reject";
-      await apiRequest(`/seller-applications/${appId}/${action}`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      await loadApplications();
-    } catch (err) {
-      setAppsError(err instanceof Error ? err.message : "Failed to update application.");
-    } finally {
-      setActionBusyId(null);
-    }
+  /* ------------------------------------------------------------ users */
+
+  const isSelf = (row: RecordItem) => Boolean(adminId) && getId(row) === adminId;
+
+  const confirmStatusChange = (row: RecordItem) => {
+    const suspended = lowerStatus(row.status) === "suspended";
+    const name = String(row.name || row.email || "this user");
+    openReasonDialog({
+      key: `user:${getId(row)}`,
+      title: suspended ? "Reactivate account" : "Suspend account",
+      description: suspended
+        ? `${name} will be able to sign in and use PixelMart again.`
+        : `${name} will be signed out of protected pages and blocked from signing in, buying or selling until reactivated.`,
+      confirmLabel: suspended ? "Reactivate" : "Suspend",
+      destructive: !suspended,
+      reasonLabel: suspended ? undefined : "Reason (optional, kept on the account)",
+      reasonPlaceholder: "e.g. Repeated chargebacks reported by sellers.",
+      run: async ({ reason }) => {
+        await apiRequest(`/admin/users/${encodeURIComponent(getId(row))}`, {
+          method: "PATCH",
+          body: JSON.stringify(suspended ? { status: "active" } : { status: "suspended", ...(reason ? { reason } : {}) }),
+        });
+        toast.success(suspended ? "Account reactivated" : "Account suspended", name);
+        await Promise.all([loadUsers(), loadOverview()]);
+      },
+    });
   };
+
+  const confirmRoleChange = (row: RecordItem, role: string) => {
+    const current = lowerStatus(row.role);
+    if (role === current) return;
+    const name = String(row.name || row.email || "this user");
+    openReasonDialog({
+      key: `role:${getId(row)}`,
+      title: "Change role",
+      description: `Change ${name} from ${current || "unknown"} to ${role}?${
+        role === "admin" ? " Admins get full control of the platform." : ""
+      }${current === "seller" ? " Their products stay in the catalog." : ""}`,
+      confirmLabel: `Make ${role}`,
+      destructive: current === "admin",
+      run: async () => {
+        await apiRequest(`/admin/users/${encodeURIComponent(getId(row))}`, {
+          method: "PATCH",
+          body: JSON.stringify({ role }),
+        });
+        toast.success("Role updated", `${name} is now ${role === "admin" ? "an" : "a"} ${role}.`);
+        await Promise.all([loadUsers(), loadOverview()]);
+      },
+    });
+  };
+
+  /* ------------------------------------------------------------ seller applications */
+
+  const confirmApplication = (row: RecordItem, decision: "approve" | "reject") => {
+    const shop = String(row.shopName ?? row.storeName ?? "this shop");
+    openReasonDialog({
+      key: `app:${getId(row)}`,
+      title: decision === "approve" ? "Approve seller application" : "Reject seller application",
+      description:
+        decision === "approve"
+          ? `"${shop}" becomes a seller store and the applicant gets seller access.`
+          : `Tell the applicant why "${shop}" was not approved. They will see this reason.`,
+      confirmLabel: decision === "approve" ? "Approve" : "Reject application",
+      destructive: decision === "reject",
+      reasonLabel: decision === "approve" ? "Note for the applicant (optional)" : "Rejection reason (required)",
+      reasonPlaceholder:
+        decision === "approve"
+          ? "e.g. Welcome aboard! Please add a shop logo."
+          : "e.g. The portfolio links don't show any original digital products yet.",
+      reasonRule: decision === "reject" ? rejectionReasonError : undefined,
+      run: async ({ reason }) => {
+        await apiRequest(`/seller-applications/${encodeURIComponent(getId(row))}/${decision}`, {
+          method: "POST",
+          body: JSON.stringify(reason ? { note: reason } : {}),
+        });
+        toast.success(decision === "approve" ? "Application approved" : "Application rejected", shop);
+        await Promise.all([loadApplications(), loadUsers(), loadOverview()]);
+      },
+    });
+  };
+
+  /* ------------------------------------------------------------ products (unchanged flow) */
 
   /** Runs one moderation call; errors surface as a toast (or in the open dialog). */
   const runProductAction = async (
@@ -285,10 +483,10 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     try {
       await request();
       toast.success(success.title, success.description);
-      await loadProducts();
+      await Promise.all([loadProducts(), loadOverview()]);
       return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Moderation action failed.";
+      const message = errText(err, "Moderation action failed.");
       if (inDialog) setDialogError(message);
       else toast.error("Action failed", message);
       return false;
@@ -369,101 +567,167 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     if (done) setDeleteTarget(null);
   };
 
-  const handleSaveCommission = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCommissionMsg(null);
-    const num = Number(commissionRate);
-    if (Number.isNaN(num) || num < 0 || num > 50) {
-      setCommissionMsg("Commission rate must be between 0% and 50%.");
-      return;
-    }
-    setCommissionSaving(true);
+  /* ------------------------------------------------------------ orders & payments */
+
+  const openOrder = async (row: RecordItem) => {
+    setOrderDetail(row);
+    setOrderDetailError(null);
+    setOrderDetailLoading(true);
     try {
-      await apiRequest("/admin/commission", {
-        method: "PATCH",
-        body: JSON.stringify({ commissionRate: num, platformFeePercent: num }),
-      });
-      setCommissionMsg("Platform commission updated.");
-      toast.success("Commission updated", `Platform fee set to ${num}%.`);
+      const res = await apiRequest<RecordItem>(`/admin/orders/${encodeURIComponent(getId(row))}`);
+      setOrderDetail(res.data ?? row);
     } catch (err) {
-      setCommissionMsg(err instanceof Error ? err.message : "Failed to update commission.");
+      // Keep the list row; the detail endpoint only adds item and seller detail.
+      if (!isRouteMissing(err)) setOrderDetailError(errText(err, "Failed to load order details."));
     } finally {
-      setCommissionSaving(false);
+      setOrderDetailLoading(false);
     }
   };
 
-  const handleReviewModeration = async (reviewId: string, status: "VISIBLE" | "HIDDEN") => {
-    setActionBusyId(reviewId);
-    try {
-      if (status === "HIDDEN") {
-        await apiRequest(`/admin/reviews/${reviewId}/hide`, {
+  const refundable = (p: RecordItem) => {
+    const status = lowerStatus(p.status);
+    const refunded = Number(p.refundedAmount ?? (p.refund as RecordItem | undefined)?.amount ?? 0);
+    return ["succeeded", "partially_refunded"].includes(status) ? Math.max(0, Number(p.amount ?? 0) - refunded) : 0;
+  };
+
+  const confirmRefund = (p: RecordItem) => {
+    const max = Math.round(refundable(p) * 100) / 100;
+    openReasonDialog({
+      key: `refund:${getId(p)}`,
+      title: "Refund payment",
+      description: `Refunds through Stripe to the buyer's original payment method and revokes their downloads for refunded items. This can't be undone.`,
+      confirmLabel: "Issue refund",
+      destructive: true,
+      reasonLabel: "Refund reason (required)",
+      reasonPlaceholder: "e.g. Buyer reported the archive is corrupted and the seller agreed.",
+      reasonRule: shortReasonError,
+      amount: { max, label: "Amount to refund" },
+      run: async ({ reason, amount }) => {
+        await apiRequest(`/admin/payments/${encodeURIComponent(getId(p))}/refund`, {
           method: "POST",
-          body: JSON.stringify({}),
+          body: JSON.stringify(amount !== undefined && amount < max ? { amount, reason } : { reason }),
         });
-      } else {
-        await apiRequest(`/admin/reviews/${reviewId}`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: "published" }),
-        });
-      }
-      await loadReviews();
-    } catch (err) {
-      setReviewsError(err instanceof Error ? err.message : "Failed to moderate review.");
-    } finally {
-      setActionBusyId(null);
-    }
+        toast.success("Refund issued", `${formatMoney(amount ?? max)} will be returned to the buyer.`);
+        setPaymentDetail(null);
+        await Promise.all([loadPayments(), loadOrders(), loadOverview()]);
+      },
+    });
   };
 
-  const handleDeleteReview = async (reviewId: string) => {
-    setActionBusyId(reviewId);
-    try {
-      await apiRequest(`/admin/reviews/${reviewId}`, { method: "DELETE" });
-      await loadReviews();
-    } catch (err) {
-      setReviewsError(err instanceof Error ? err.message : "Failed to delete review.");
-    } finally {
-      setActionBusyId(null);
-    }
+  /* ------------------------------------------------------------ reviews */
+
+  const confirmReview = (row: RecordItem, action: "hide" | "publish" | "delete") => {
+    const prod = row.product as RecordItem | undefined;
+    const what = `${String(row.rating ?? "")}★ review on "${String(prod?.title ?? "a product")}"`;
+    const copy = {
+      hide: { title: "Hide review", confirm: "Hide review", desc: `The ${what} will be hidden from buyers and removed from the product rating.` },
+      publish: { title: "Restore review", confirm: "Restore review", desc: `The ${what} will be visible again and count toward the product rating.` },
+      delete: { title: "Delete review", confirm: "Delete permanently", desc: `The ${what} will be permanently deleted. This can't be undone.` },
+    }[action];
+    openReasonDialog({
+      key: `review:${getId(row)}`,
+      title: copy.title,
+      description: copy.desc,
+      confirmLabel: copy.confirm,
+      destructive: action !== "publish",
+      reasonLabel: "Moderation reason (required)",
+      reasonPlaceholder:
+        action === "publish" ? "e.g. Re-checked: the review is about the product, not spam." : "e.g. Contains abusive language toward the seller.",
+      reasonRule: shortReasonError,
+      run: async ({ reason }) => {
+        const id = encodeURIComponent(getId(row));
+        if (action === "delete") {
+          await apiRequest(`/reviews/${id}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+        } else {
+          await apiRequest(`/admin/reviews/${id}/hide`, {
+            method: "POST",
+            body: JSON.stringify({ status: action === "hide" ? "hidden" : "published", reason }),
+          });
+        }
+        toast.success(copy.title === "Delete review" ? "Review deleted" : action === "hide" ? "Review hidden" : "Review restored");
+        await Promise.all([loadReviews(), loadOverview()]);
+      },
+    });
   };
 
-  const gmv =
-    overview?.totalRevenue ??
-    overview?.gmv ??
-    orders.reduce((sum, o) => sum + Number(o.total ?? o.totalAmount ?? o.amount ?? 0), 0);
-  const totalUsers = overview?.totalUsers ?? users.length;
-  const totalProducts =
-    overview?.totalProducts ??
-    (productCounts ? Object.values(productCounts).reduce((sum, n) => sum + n, 0) : products.length);
-  const pendingProducts =
-    productCounts?.pending_review ??
-    products.filter((p) => normalizeProductStatus(p.status) === "pending_review").length;
-  const totalOrders = overview?.totalOrders ?? orders.length;
+  /* ------------------------------------------------------------ derived */
 
-  const chartData: ChartPoint[] = React.useMemo(() => {
-    const buckets = new Map<string, number>();
+  const ov = overview ?? {};
+  const ovOrders = (ov.orders as RecordItem | undefined) ?? {};
+  const ovUsers = (ov.users as RecordItem | undefined) ?? {};
+  const ovProducts = (ov.products as RecordItem | undefined) ?? {};
+  const ovPayments = (ov.payments as RecordItem | undefined) ?? {};
+  const ovQueues = (ov.pendingQueues as RecordItem | undefined) ?? {};
+  const byRole = (ovUsers.byRole as Record<string, number> | undefined) ?? {};
+  const ordersByStatus = (ovOrders.byStatus as Record<string, number> | undefined) ?? {};
+
+  const gmv = Number(ovOrders.gmv ?? 0);
+  const platformCommission = Number(ovOrders.platformCommission ?? ovPayments.commissionTotal ?? 0);
+  const totalUsers = Number(ovUsers.total ?? 0);
+  const totalProducts = Number(
+    ovProducts.total ?? (productCounts ? Object.values(productCounts).reduce((sum, n) => sum + n, 0) : 0)
+  );
+  const pendingProducts = Number(
+    productCounts?.pending_review ?? (ovProducts.byStatus as RecordItem | undefined)?.pending_review ?? 0
+  );
+  const totalOrders = Number(ovOrders.total ?? 0);
+  const paidOrders = Number(ordersByStatus.paid ?? 0) + Number(ordersByStatus.partially_refunded ?? 0);
+  const pendingAppCount = Number(ovQueues.sellerApplications ?? pendingApps ?? 0);
+  const hiddenReviews = Number(ovQueues.hiddenReviews ?? 0);
+  const paymentsNeedingReview = Number(ovPayments.needsReview ?? 0);
+
+  /** Monthly series: the backend's `monthly`, else built from the admin order list. */
+  const monthly = React.useMemo(() => {
+    if (Array.isArray(ov.monthly)) {
+      return (ov.monthly as RecordItem[]).map((m) => ({
+        label: monthLabel(String(m.month ?? "")).split(" ")[0],
+        gmv: Number(m.gmv ?? 0),
+        commission: Number(m.commission ?? m.platformCommission ?? 0),
+        orders: Number(m.orders ?? 0),
+      }));
+    }
+    if (ordersUnavailable || orders.length === 0) return null;
+    const months = emptyMonths(12).map((m) => ({ key: m.month, label: m.label.split(" ")[0], gmv: 0, commission: 0, orders: 0 }));
+    const byKey = new Map(months.map((m) => [m.key, m]));
     for (const o of orders) {
-      const d = new Date(String(o.createdAt ?? ""));
-      const label = Number.isNaN(d.getTime())
-        ? "Recent"
-        : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-      const val = Number(o.total ?? o.totalAmount ?? o.amount ?? 0);
-      buckets.set(label, (buckets.get(label) ?? 0) + val);
+      if (!["paid", "fulfilled", "partially_refunded"].includes(lowerStatus(o.status))) continue;
+      const d = new Date(String(o.paidAt ?? o.createdAt ?? ""));
+      if (Number.isNaN(d.getTime())) continue;
+      const m = byKey.get(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+      if (!m) continue;
+      const net = Number(o.total ?? 0) - Number(o.refundedAmount ?? 0);
+      m.gmv += net;
+      m.commission += Number(o.platformFee ?? net * (FIXED_COMMISSION_PERCENT / 100));
+      m.orders += 1;
     }
-    return Array.from(buckets.entries())
-      .slice(-8)
-      .map(([label, value]) => ({ label, value }));
-  }, [orders]);
+    return months;
+  }, [ov.monthly, orders, ordersUnavailable]);
+  const monthlyLoading = overviewLoading || (!Array.isArray(ov.monthly) && ordersLoading);
+  const hasMonthly = Boolean(monthly?.some((m) => m.gmv > 0));
+  const gmvChart: ChartPoint[] = hasMonthly ? monthly!.map((m) => ({ label: m.label, value: m.gmv })) : [];
+  const commissionChart: ChartPoint[] = hasMonthly
+    ? monthly!.map((m) => ({ label: m.label, value: m.commission }))
+    : [];
+
+  const topSellers = Array.isArray(ov.topSellers) ? (ov.topSellers as RecordItem[]) : [];
+
+  const ovCommission = (ov.commission as RecordItem | undefined) ?? {};
+  const commissionPercent = Number(
+    commission?.percent ?? ovCommission.percent ?? (commission?.rate != null ? Number(commission.rate) * 100 : FIXED_COMMISSION_PERCENT)
+  );
 
   const tabs: TabItem[] = [
     { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "users", label: "Users", icon: Users, badge: users.length },
-    { id: "sellers", label: "Seller Apps", icon: Store, badge: applications.length },
+    { id: "users", label: "Users", icon: Users, badge: totalUsers || users.length },
+    { id: "sellers", label: "Seller Apps", icon: Store, badge: pendingAppCount },
     { id: "products", label: "Product Approvals", icon: CheckSquare, badge: pendingProducts },
-    { id: "orders", label: "Orders", icon: ShoppingBag, badge: orders.length },
-    { id: "payments", label: "Payments", icon: CreditCard, badge: payments.length },
+    { id: "orders", label: "Orders", icon: ShoppingBag, badge: totalOrders || orders.length },
+    { id: "payments", label: "Payments", icon: CreditCard, badge: paymentsNeedingReview || undefined },
     { id: "commission", label: "Commission", icon: Percent },
-    { id: "reviews", label: "Review Moderation", icon: MessageSquareWarning, badge: reviews.length },
+    { id: "reviews", label: "Review Moderation", icon: MessageSquareWarning, badge: hiddenReviews || undefined },
   ];
+
+  /* ------------------------------------------------------------ columns */
 
   const userColumns: ColumnDef<RecordItem>[] = [
     {
@@ -471,7 +735,10 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       header: "User",
       render: (row) => (
         <div>
-          <p className="font-medium">{String(row.name ?? "Unnamed")}</p>
+          <p className="font-medium">
+            {String(row.name ?? "Unnamed")}
+            {isSelf(row) && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">(you)</span>}
+          </p>
           <p className="text-xs text-muted-foreground">{String(row.email ?? "")}</p>
         </div>
       ),
@@ -479,38 +746,45 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     {
       key: "role",
       header: "Role",
-      render: (row) => <StatusBadge status={String(row.role ?? "BUYER")} />,
+      render: (row) =>
+        isSelf(row) ? (
+          <StatusBadge status={lowerStatus(row.role) || "buyer"} />
+        ) : (
+          <select
+            aria-label={`Role for ${String(row.email ?? row.name ?? "user")}`}
+            className={cn(selectClass, "h-8 text-xs")}
+            value={lowerStatus(row.role) || "buyer"}
+            onChange={(e) => confirmRoleChange(row, e.target.value)}
+          >
+            {USER_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {label(r)}
+              </option>
+            ))}
+          </select>
+        ),
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => (
-        <StatusBadge status={row.banned ? "BANNED" : String(row.status ?? "ACTIVE")} />
-      ),
+      render: (row) => <StatusBadge status={lowerStatus(row.status) || "active"} />,
     },
     {
       key: "joined",
       header: "Joined",
-      render: (row) => (
-        <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>
-      ),
+      render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
     },
     {
       key: "actions",
       header: "Actions",
       className: "text-right",
       render: (row) => {
-        const id = getId(row);
-        const isBanned = Boolean(row.banned) || String(row.status ?? "").toUpperCase() === "BANNED";
+        if (isSelf(row)) return <span className="text-xs text-muted-foreground">Your account</span>;
+        const suspended = lowerStatus(row.status) === "suspended";
         return (
-          <Button
-            size="sm"
-            variant={isBanned ? "outline" : "destructive"}
-            disabled={actionBusyId === id}
-            onClick={() => handleUserAction(id, { banned: !isBanned, status: isBanned ? "ACTIVE" : "BANNED" })}
-          >
-            <Ban className="h-3.5 w-3.5" />
-            {isBanned ? "Unban" : "Ban"}
+          <Button size="sm" variant={suspended ? "outline" : "destructive"} onClick={() => confirmStatusChange(row)}>
+            {suspended ? <RotateCcw className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
+            {suspended ? "Reactivate" : "Suspend"}
           </Button>
         );
       },
@@ -522,46 +796,74 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       key: "store",
       header: "Store / Applicant",
       render: (row) => {
-        const u = row.user as RecordItem | undefined;
+        const u = (row.applicant ?? row.user) as RecordItem | undefined;
         return (
-          <div>
-            <p className="font-medium">{String(row.storeName ?? u?.name ?? "Creator Store")}</p>
-            <p className="text-xs text-muted-foreground">{String(u?.email ?? row.email ?? "")}</p>
+          <div className="max-w-[240px]">
+            <p className="font-medium">{String(row.shopName ?? row.storeName ?? "Creator Store")}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {u ? `${String(u.name ?? "")} · ${String(u.email ?? "")}` : `Applicant ${String(row.applicantId ?? "").slice(-6)}`}
+            </p>
           </div>
         );
       },
     },
     {
-      key: "category",
-      header: "Focus",
-      render: (row) => <span className="text-xs">{String(row.category ?? row.specialty ?? "—")}</span>,
+      key: "about",
+      header: "About",
+      render: (row) => {
+        const links = Array.isArray(row.portfolioUrls) ? (row.portfolioUrls as unknown[]).map(String) : [];
+        return (
+          <div className="max-w-xs space-y-1">
+            <p className="text-xs font-medium">{String(row.category ?? "—")}</p>
+            <p className="line-clamp-2 text-xs text-muted-foreground" title={String(row.bio ?? "")}>
+              {String(row.bio ?? "")}
+            </p>
+            {links.length > 0 && (
+              <p className="flex flex-wrap gap-x-2 text-[11px]">
+                {links.slice(0, 3).map((l) => (
+                  <a key={l} href={l} target="_blank" rel="noopener noreferrer nofollow" className="text-primary hover:underline">
+                    {(() => {
+                      try {
+                        return new URL(l).hostname;
+                      } catch {
+                        return "link";
+                      }
+                    })()}
+                  </a>
+                ))}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "PENDING")} />,
+      render: (row) => (
+        <div className="max-w-[200px] space-y-1">
+          <StatusBadge status={lowerStatus(row.status) || "pending"} />
+          {Boolean(row.adminNote) && (
+            <p className="line-clamp-2 text-[11px] text-muted-foreground" title={String(row.adminNote)}>
+              {String(row.adminNote)}
+            </p>
+          )}
+        </div>
+      ),
     },
     {
       key: "date",
       header: "Applied",
-      render: (row) => (
-        <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>
-      ),
+      render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
     },
     {
       key: "actions",
       header: "Decision",
       className: "text-right",
-      render: (row) => {
-        const id = getId(row);
-        return (
+      render: (row) =>
+        lowerStatus(row.status) === "pending" ? (
           <div className="flex justify-end gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={actionBusyId === id}
-              onClick={() => handleApplicationDecision(id, "APPROVED")}
-            >
+            <Button size="sm" variant="outline" onClick={() => confirmApplication(row, "approve")}>
               <Check className="h-3.5 w-3.5 text-mint" />
               Approve
             </Button>
@@ -569,15 +871,17 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
               size="sm"
               variant="ghost"
               className="text-destructive hover:text-destructive"
-              disabled={actionBusyId === id}
-              onClick={() => handleApplicationDecision(id, "REJECTED")}
+              onClick={() => confirmApplication(row, "reject")}
             >
               <X className="h-3.5 w-3.5" />
               Reject
             </Button>
           </div>
-        );
-      },
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {row.reviewedAt ? `Decided ${formatDate(row.reviewedAt)}` : "—"}
+          </span>
+        ),
     },
   ];
 
@@ -730,12 +1034,95 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     </div>
   );
 
+  const txOf = (row: RecordItem) => (row.transaction ?? row.payment) as RecordItem | null | undefined;
+
   const orderColumns: ColumnDef<RecordItem>[] = [
     {
       key: "id",
       header: "Order",
+      render: (row) => <span className="font-mono text-xs">#{orderNo(row)}</span>,
+    },
+    {
+      key: "buyer",
+      header: "Buyer",
+      render: (row) => {
+        const b = row.buyer as RecordItem | undefined;
+        return (
+          <div className="text-xs">
+            <p className="font-medium">{String(b?.name ?? "Buyer")}</p>
+            <p className="text-muted-foreground">{String(b?.email ?? "")}</p>
+          </div>
+        );
+      },
+    },
+    {
+      key: "items",
+      header: "Items",
+      render: (row) => {
+        const items = Array.isArray(row.items) ? (row.items as RecordItem[]) : [];
+        return (
+          <span className="text-xs">
+            {String(items[0]?.title ?? "—")}
+            {items.length > 1 && <span className="text-muted-foreground"> +{items.length - 1} more</span>}
+          </span>
+        );
+      },
+    },
+    {
+      key: "amount",
+      header: "Total",
       render: (row) => (
-        <span className="font-mono text-xs">#{String(row.orderNumber ?? getId(row)).slice(-8)}</span>
+        <div>
+          <span className="font-semibold">{formatMoney(row.total)}</span>
+          {Number(row.refundedAmount ?? 0) > 0 && (
+            <p className="text-[11px] text-destructive">−{formatMoney(row.refundedAmount)} refunded</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) => (
+        <div className="space-y-1">
+          <StatusBadge status={lowerStatus(row.status) || "pending"} />
+          {txOf(row)?.status ? (
+            <p className="text-[11px] text-muted-foreground">Payment: {label(lowerStatus(txOf(row)?.status))}</p>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: "date",
+      header: "Date",
+      render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
+    },
+    {
+      key: "view",
+      header: "",
+      className: "text-right",
+      render: (row) => (
+        <Button size="sm" variant="ghost" onClick={() => void openOrder(row)}>
+          <Eye className="h-3.5 w-3.5" />
+          View
+        </Button>
+      ),
+    },
+  ];
+
+  const verificationOf = (p: RecordItem) => lowerStatus(p.verification ?? p.verificationStatus);
+
+  const paymentColumns: ColumnDef<RecordItem>[] = [
+    {
+      key: "id",
+      header: "Payment",
+      render: (row) => (
+        <div className="text-xs">
+          <p className="font-mono">#{orderNo(row)}</p>
+          <p className="text-muted-foreground">
+            {String(row.provider ?? "stripe")} {refOf(row)}
+          </p>
+        </div>
       ),
     },
     {
@@ -743,55 +1130,63 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       header: "Buyer",
       render: (row) => {
         const b = row.buyer as RecordItem | undefined;
-        return <span className="text-xs">{String(b?.email ?? b?.name ?? row.buyerEmail ?? "Buyer")}</span>;
+        return <span className="text-xs">{String(b?.email ?? b?.name ?? "—")}</span>;
       },
     },
     {
       key: "amount",
       header: "Amount",
-      render: (row) => <span className="font-semibold">{formatMoney(row.total ?? row.totalAmount ?? row.amount)}</span>,
+      render: (row) => {
+        const refunded = Number(row.refundedAmount ?? (row.refund as RecordItem | undefined)?.amount ?? 0);
+        const commissionAmount = Number(
+          typeof row.commission === "object" && row.commission
+            ? (row.commission as RecordItem).platformFee ?? (row.commission as RecordItem).amount ?? 0
+            : row.commission ?? 0
+        );
+        return (
+          <div className="text-xs">
+            <p className="text-sm font-semibold">{formatMoney(row.amount)}</p>
+            {commissionAmount > 0 && ["succeeded", "partially_refunded", "refunded"].includes(lowerStatus(row.status)) && <p className="text-muted-foreground">Fee {formatMoney(commissionAmount)}</p>}
+            {refunded > 0 && <p className="text-destructive">−{formatMoney(refunded)} refunded</p>}
+          </div>
+        );
+      },
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "PENDING")} />,
-    },
-    {
-      key: "date",
-      header: "Date",
-      render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
-    },
-  ];
-
-  const paymentColumns: ColumnDef<RecordItem>[] = [
-    {
-      key: "id",
-      header: "Payment",
       render: (row) => (
-        <span className="font-mono text-xs">
-          {String(row.paymentIntentId ?? row.transactionId ?? getId(row)).slice(-12)}
-        </span>
+        <div className="space-y-1">
+          <StatusBadge status={lowerStatus(row.status)} />
+          {verificationOf(row) && (
+            <p
+              className={cn(
+                "text-[11px]",
+                verificationOf(row) === "verified" ? "text-mint" : verificationOf(row) === "pending" ? "text-muted-foreground" : "text-destructive"
+              )}
+            >
+              {verificationOf(row) === "verified" ? "Verified by Stripe" : label(verificationOf(row))}
+            </p>
+          )}
+          {Boolean(row.needsReview) && <p className="text-[11px] font-medium text-destructive">Needs review</p>}
+        </div>
       ),
     },
     {
-      key: "amount",
-      header: "Amount",
-      render: (row) => <span className="font-semibold">{formatMoney(row.amount ?? row.totalAmount)}</span>,
-    },
-    {
-      key: "provider",
-      header: "Provider",
-      render: (row) => <span className="text-xs uppercase">{String(row.provider ?? row.method ?? "STRIPE")}</span>,
-    },
-    {
-      key: "status",
-      header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "PAID")} />,
-    },
-    {
       key: "date",
       header: "Date",
       render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
+    },
+    {
+      key: "view",
+      header: "",
+      className: "text-right",
+      render: (row) => (
+        <Button size="sm" variant="ghost" onClick={() => setPaymentDetail(row)}>
+          <Eye className="h-3.5 w-3.5" />
+          View
+        </Button>
+      ),
     },
   ];
 
@@ -801,46 +1196,72 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       header: "Product",
       render: (row) => {
         const prod = row.product as RecordItem | undefined;
-        return <span className="font-medium">{String(prod?.title ?? row.productTitle ?? "Product")}</span>;
+        const buyer = row.buyer as RecordItem | undefined;
+        return (
+          <div className="max-w-[200px] text-xs">
+            {prod?.slug ? (
+              <Link href={`/product/${String(prod.slug)}`} className="text-sm font-medium hover:text-primary">
+                {String(prod.title ?? "Product")}
+              </Link>
+            ) : (
+              <p className="text-sm font-medium">{String(prod?.title ?? "Product")}</p>
+            )}
+            <p className="text-muted-foreground">by {String(buyer?.name ?? "buyer")}</p>
+          </div>
+        );
       },
     },
     {
       key: "comment",
-      header: "Comment",
+      header: "Review",
       render: (row) => (
-        <p className="max-w-xs truncate text-xs text-muted-foreground">
-          {String(row.comment ?? row.body ?? "—")}
-        </p>
+        <div className="max-w-xs space-y-1 text-xs">
+          <p className="font-semibold text-amber-500">{"★".repeat(Math.max(0, Math.min(5, Number(row.rating ?? 0))))}</p>
+          {Boolean(row.title) && <p className="font-medium">{String(row.title)}</p>}
+          <p className="line-clamp-3 text-muted-foreground">{String(row.comment ?? "—")}</p>
+        </div>
       ),
     },
     {
       key: "status",
       header: "Status",
-      render: (row) => <StatusBadge status={String(row.status ?? "VISIBLE")} />,
+      render: (row) => {
+        const mod = row.moderation as RecordItem | null | undefined;
+        return (
+          <div className="max-w-[200px] space-y-1">
+            <StatusBadge status={lowerStatus(row.status) || "published"} />
+            {mod?.reason ? (
+              <p className="line-clamp-2 text-[11px] text-muted-foreground" title={String(mod.reason)}>
+                {mod.action ? `${label(String(mod.action))}: ` : ""}
+                {String(mod.reason)}
+              </p>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      key: "date",
+      header: "Posted",
+      render: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.createdAt)}</span>,
     },
     {
       key: "actions",
       header: "Moderate",
       className: "text-right",
       render: (row) => {
-        const id = getId(row);
-        const hidden = String(row.status ?? "").toUpperCase() === "HIDDEN";
+        const hidden = lowerStatus(row.status) === "hidden";
         return (
           <div className="flex justify-end gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={actionBusyId === id}
-              onClick={() => handleReviewModeration(id, hidden ? "VISIBLE" : "HIDDEN")}
-            >
+            <Button size="sm" variant="outline" onClick={() => confirmReview(row, hidden ? "publish" : "hide")}>
+              {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
               {hidden ? "Restore" : "Hide"}
             </Button>
             <Button
               size="icon"
               variant="ghost"
               className="text-destructive hover:text-destructive"
-              disabled={actionBusyId === id}
-              onClick={() => handleDeleteReview(id)}
+              onClick={() => confirmReview(row, "delete")}
               aria-label="Delete review"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -851,127 +1272,224 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
     },
   ];
 
+  const unavailable = (what: string) => (
+    <Card>
+      <CardContent className="flex items-center gap-3 p-6 text-sm text-muted-foreground">
+        <AlertNote />
+        {what} isn&apos;t available on this server yet. Nothing is shown rather than placeholder data.
+      </CardContent>
+    </Card>
+  );
+
+  /* ------------------------------------------------------------ render */
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-          Admin Console
-        </h1>
+        <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Admin Console</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Signed in as {adminName}. Platform-wide moderation, approvals, payments, and commission
-          controls.
+          Signed in as {adminName}. Platform-wide moderation, approvals, payments, and commission controls.
         </p>
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Platform GMV"
           value={formatMoney(gmv)}
-          subtitle="Live order volume"
+          subtitle={`${formatMoney(platformCommission)} commission (${commissionPercent}%)`}
           icon={CreditCard}
           tone="mint"
-          loading={overviewLoading && ordersLoading}
+          loading={overviewLoading}
         />
         <StatCard
           title="Total Users"
           value={String(totalUsers)}
-          subtitle="Buyers, sellers & admins"
+          subtitle={`${byRole.buyer ?? 0} buyers · ${byRole.seller ?? 0} sellers · ${byRole.admin ?? 0} admins`}
           icon={Users}
-          loading={overviewLoading && usersLoading}
+          loading={overviewLoading}
         />
         <StatCard
           title="Total Products"
           value={String(totalProducts)}
-          subtitle="Submitted listings"
+          subtitle={`${pendingProducts} awaiting review`}
           icon={CheckSquare}
           tone="navy"
-          loading={overviewLoading && productsLoading}
+          loading={overviewLoading}
         />
         <StatCard
           title="Total Orders"
           value={String(totalOrders)}
-          subtitle="Tracked transactions"
+          subtitle={`${paidOrders} paid · ${Number(ordersByStatus.refunded ?? 0)} refunded`}
           icon={ShoppingBag}
-          loading={overviewLoading && ordersLoading}
+          loading={overviewLoading}
         />
       </div>
 
       <DashboardTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
       {activeTab === "overview" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <RevenueChart
-              title="Platform Revenue Activity"
-              description="Live order volume across PixelMart"
-              data={chartData}
-              loading={ordersLoading}
-            />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="lg:col-span-2">
+              <RevenueChart
+                title="Monthly GMV"
+                description="Paid order volume net of refunds, last 12 months"
+                data={gmvChart}
+                loading={monthlyLoading}
+              />
+            </div>
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheck className="h-4 w-4 text-primary" />
+                  Moderation Queues
+                </CardTitle>
+                <CardDescription>Items awaiting admin action</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                {(
+                  [
+                    ["Seller Applications", pendingAppCount, "sellers"],
+                    ["Product Submissions", pendingProducts, "products"],
+                    ["Payments Needing Review", paymentsNeedingReview, "payments"],
+                    ["Hidden Reviews", hiddenReviews, "reviews"],
+                  ] as const
+                ).map(([text, count, tab]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      if (tab === "payments") setPaymentNeedsReview(true);
+                      if (tab === "reviews") setReviewStatus("hidden");
+                      if (tab === "sellers") setAppStatus("pending");
+                      if (tab === "products") setProductFilter("pending_review");
+                      setActiveTab(tab);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
+                  >
+                    <span>{text}</span>
+                    <span className="font-semibold">{overviewLoading ? "…" : count}</span>
+                  </button>
+                ))}
+              </CardContent>
+            </Card>
           </div>
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldCheck className="h-4 w-4 text-primary" />
-                Moderation Queues
-              </CardTitle>
-              <CardDescription>Items awaiting admin review</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <button
-                type="button"
-                onClick={() => setActiveTab("sellers")}
-                className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
-              >
-                <span>Seller Applications</span>
-                <span className="font-semibold">{applications.length}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("products")}
-                className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
-              >
-                <span>Product Submissions</span>
-                <span className="font-semibold">{pendingProducts}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("reviews")}
-                className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
-              >
-                <span>Reviews Queue</span>
-                <span className="font-semibold">{reviews.length}</span>
-              </button>
-            </CardContent>
-          </Card>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="lg:col-span-2">
+              <RevenueChart
+                title="Monthly Commission"
+                description={`PixelMart's ${commissionPercent}% platform fee`}
+                data={commissionChart}
+                loading={monthlyLoading}
+              />
+            </div>
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Store className="h-4 w-4 text-primary" />
+                  Top Sellers
+                </CardTitle>
+                <CardDescription>By net sales</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {overviewLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                ) : topSellers.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No sales yet.</p>
+                ) : (
+                  <ol className="space-y-2 text-sm">
+                    {topSellers.slice(0, 5).map((s, idx) => (
+                      <li key={String(s.sellerId ?? s.id ?? idx)} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          <span className="mr-2 text-xs text-muted-foreground">{idx + 1}.</span>
+                          {String(s.shopName ?? s.name ?? s.email ?? "Seller")}
+                        </span>
+                        <span className="shrink-0 font-semibold">{formatMoney(s.gross ?? s.gmv ?? s.revenue ?? 0)}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
 
       {activeTab === "users" && (
         <DataTable
           title="Users & Roles"
-          description="View registered accounts and manage platform access."
+          description="Search accounts, change roles, and suspend or reactivate access."
           columns={userColumns}
           data={users}
           rowKey={(row, idx) => getId(row) || String(idx)}
           loading={usersLoading}
           error={usersError}
           onRetry={loadUsers}
-          emptyTitle="No users returned"
+          emptyTitle="No users match these filters"
+          actions={
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setUserSearch(userQuery.trim());
+              }}
+            >
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  aria-label="Search users"
+                  placeholder="Name or email"
+                  className="h-9 w-44 pl-8"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                />
+              </div>
+              <select aria-label="Filter by role" className={selectClass} value={userRole} onChange={(e) => setUserRole(e.target.value)}>
+                <option value="all">All roles</option>
+                {USER_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {label(r)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="Filter by status" className={selectClass} value={userStatus} onChange={(e) => setUserStatus(e.target.value)}>
+                <option value="all">All statuses</option>
+                {USER_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {label(s)}
+                  </option>
+                ))}
+              </select>
+              <Button type="submit" size="sm" variant="outline">
+                Search
+              </Button>
+            </form>
+          }
         />
       )}
 
       {activeTab === "sellers" && (
         <DataTable
           title="Seller Applications"
-          description="Approve or reject creator store applications."
+          description="Approve or reject creator store applications. Rejections need a reason."
           columns={appColumns}
           data={applications}
           rowKey={(row, idx) => getId(row) || String(idx)}
           loading={appsLoading}
           error={appsError}
           onRetry={loadApplications}
-          emptyTitle="No seller applications"
+          emptyTitle={appStatus === "pending" ? "No applications waiting" : "No seller applications"}
+          actions={
+            <select aria-label="Filter applications" className={selectClass} value={appStatus} onChange={(e) => setAppStatus(e.target.value)}>
+              {APPLICATION_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {label(s)}
+                </option>
+              ))}
+              <option value="all">All</option>
+            </select>
+          }
         />
       )}
 
@@ -999,33 +1517,107 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
         />
       )}
 
-      {activeTab === "orders" && (
-        <DataTable
-          title="Platform Orders"
-          description="All marketplace orders from the backend."
-          columns={orderColumns}
-          data={orders}
-          rowKey={(row, idx) => getId(row) || String(idx)}
-          loading={ordersLoading}
-          error={ordersError}
-          onRetry={loadOrders}
-          emptyTitle="No orders found"
-        />
-      )}
+      {activeTab === "orders" &&
+        (ordersUnavailable ? (
+          unavailable("Order management")
+        ) : (
+          <DataTable
+            title="Platform Orders"
+            description="Orders are marked paid only by verified Stripe payments, never by hand."
+            columns={orderColumns}
+            data={orders}
+            rowKey={(row, idx) => getId(row) || String(idx)}
+            loading={ordersLoading}
+            error={ordersError}
+            onRetry={loadOrders}
+            emptyTitle="No orders found"
+            actions={
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setOrderSearch(orderQuery.trim());
+                }}
+              >
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    aria-label="Search orders"
+                    placeholder="Order # or buyer"
+                    className="h-9 w-44 pl-8"
+                    value={orderQuery}
+                    onChange={(e) => setOrderQuery(e.target.value)}
+                  />
+                </div>
+                <select aria-label="Filter by order status" className={selectClass} value={orderStatus} onChange={(e) => setOrderStatus(e.target.value)}>
+                  <option value="all">All statuses</option>
+                  {ORDER_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {label(s)}
+                    </option>
+                  ))}
+                </select>
+                <Input aria-label="From date" type="date" className="h-9 w-36" value={orderFrom} onChange={(e) => setOrderFrom(e.target.value)} />
+                <Input aria-label="To date" type="date" className="h-9 w-36" value={orderTo} onChange={(e) => setOrderTo(e.target.value)} />
+                <Button type="submit" size="sm" variant="outline">
+                  Search
+                </Button>
+              </form>
+            }
+          />
+        ))}
 
-      {activeTab === "payments" && (
-        <DataTable
-          title="Payments"
-          description="Live Stripe & payment records."
-          columns={paymentColumns}
-          data={payments}
-          rowKey={(row, idx) => getId(row) || String(idx)}
-          loading={paymentsLoading}
-          error={paymentsError}
-          onRetry={loadPayments}
-          emptyTitle="No payment records yet"
-        />
-      )}
+      {activeTab === "payments" &&
+        (paymentsUnavailable ? (
+          unavailable("Payment management")
+        ) : (
+          <DataTable
+            title="Payments"
+            description="Stripe payments with verification status. Card details are never stored or shown."
+            columns={paymentColumns}
+            data={payments}
+            rowKey={(row, idx) => getId(row) || String(idx)}
+            loading={paymentsLoading}
+            error={paymentsError}
+            onRetry={loadPayments}
+            emptyTitle="No payment records match"
+            actions={
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setPaymentSearch(paymentQuery.trim());
+                }}
+              >
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    aria-label="Search payments"
+                    placeholder="Order # or buyer"
+                    className="h-9 w-44 pl-8"
+                    value={paymentQuery}
+                    onChange={(e) => setPaymentQuery(e.target.value)}
+                  />
+                </div>
+                <select aria-label="Filter by payment status" className={selectClass} value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)}>
+                  <option value="all">All statuses</option>
+                  {PAYMENT_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {label(s)}
+                    </option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-1.5 text-xs">
+                  <input type="checkbox" checked={paymentNeedsReview} onChange={(e) => setPaymentNeedsReview(e.target.checked)} />
+                  Needs review only
+                </label>
+                <Button type="submit" size="sm" variant="outline">
+                  Search
+                </Button>
+              </form>
+            }
+          />
+        ))}
 
       {activeTab === "commission" && (
         <Card className="max-w-lg">
@@ -1035,34 +1627,39 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
               Platform Commission
             </CardTitle>
             <CardDescription>
-              Configure the marketplace fee percentage (sellers keep the remainder).
+              Fixed by the server and read-only here: PixelMart keeps {commissionPercent}% of every sale and sellers keep{" "}
+              {100 - commissionPercent}%.
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSaveCommission} className="space-y-4">
-              {commissionMsg && (
-                <div className="rounded-xl bg-primary/10 px-3.5 py-2.5 text-xs font-medium text-primary">
-                  {commissionMsg}
+          <CardContent className="space-y-3 text-sm">
+            {commissionLoading || overviewLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            ) : (
+              <>
+                <div className="flex items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5">
+                  <span>Platform fee</span>
+                  <span className="font-semibold">{commissionPercent}%</span>
                 </div>
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="comm-rate">Commission Percentage (%)</Label>
-                <Input
-                  id="comm-rate"
-                  type="number"
-                  min={0}
-                  max={50}
-                  step="0.5"
-                  value={commissionRate}
-                  disabled={commissionLoading}
-                  onChange={(e) => setCommissionRate(e.target.value)}
-                />
-              </div>
-              <Button type="submit" disabled={commissionSaving || commissionLoading}>
-                {commissionSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save Commission Rate
-              </Button>
-            </form>
+                <div className="flex items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5">
+                  <span>Seller share</span>
+                  <span className="font-semibold">{100 - commissionPercent}%</span>
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5">
+                  <span>Commission earned (net of refunds)</span>
+                  <span className="font-semibold text-mint">{formatMoney(platformCommission)}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5">
+                  <span>Seller earnings (net of refunds)</span>
+                  <span className="font-semibold">{formatMoney(ovOrders.sellerNet ?? 0)}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {commission?.appliesTo
+                    ? `${String(commission.appliesTo)} `
+                    : ""}
+                  The rate is a server constant; changing it requires a backend release.
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
       )}
@@ -1070,16 +1667,244 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       {activeTab === "reviews" && (
         <DataTable
           title="Review Moderation"
-          description="Hide, restore, or remove flagged product reviews."
+          description="Hide, restore, or delete reviews. Every action needs a reason."
           columns={reviewColumns}
           data={reviews}
           rowKey={(row, idx) => getId(row) || String(idx)}
           loading={reviewsLoading}
           error={reviewsError}
           onRetry={loadReviews}
-          emptyTitle="No reviews to moderate"
+          emptyTitle="No reviews match these filters"
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <select aria-label="Filter by review status" className={selectClass} value={reviewStatus} onChange={(e) => setReviewStatus(e.target.value)}>
+                <option value="all">All statuses</option>
+                {REVIEW_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {label(s)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="Filter by rating" className={selectClass} value={reviewRating} onChange={(e) => setReviewRating(e.target.value)}>
+                <option value="all">All ratings</option>
+                {[5, 4, 3, 2, 1].map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n} star{n === 1 ? "" : "s"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          }
         />
       )}
+
+      {/* Shared confirmation / reason dialog */}
+      <DashboardDialog
+        open={Boolean(reasonDialog)}
+        onOpenChange={(open) => !open && !reasonBusy && setReasonDialog(null)}
+        title={reasonDialog?.title ?? ""}
+        description={reasonDialog?.description}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitReasonDialog();
+          }}
+        >
+          {reasonError && (
+            <div role="alert" className="rounded-xl bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+              {reasonError}
+            </div>
+          )}
+          {reasonDialog?.amount && (
+            <div className="space-y-2">
+              <Label htmlFor="reason-amount">
+                {reasonDialog.amount.label} (max {formatMoney(reasonDialog.amount.max)})
+              </Label>
+              <Input
+                id="reason-amount"
+                type="number"
+                min={0.01}
+                step="0.01"
+                max={reasonDialog.amount.max}
+                value={reasonAmount}
+                onChange={(e) => setReasonAmount(e.target.value)}
+              />
+              {reasonTouched && amountProblem && <p className="text-xs text-destructive">{amountProblem}</p>}
+            </div>
+          )}
+          {reasonDialog?.reasonLabel && (
+            <div className="space-y-2">
+              <Label htmlFor="reason-text">{reasonDialog.reasonLabel}</Label>
+              <textarea
+                id="reason-text"
+                rows={3}
+                maxLength={1000}
+                className={textareaClass}
+                placeholder={reasonDialog.reasonPlaceholder}
+                aria-invalid={Boolean(reasonTouched && reasonProblem)}
+                value={reasonText}
+                onChange={(e) => setReasonText(e.target.value)}
+              />
+              {reasonTouched && reasonProblem && <p className="text-xs text-destructive">{reasonProblem}</p>}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setReasonDialog(null)} disabled={reasonBusy}>
+              Cancel
+            </Button>
+            <Button type="submit" variant={reasonDialog?.destructive ? "destructive" : "default"} disabled={reasonBusy}>
+              {reasonBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {reasonDialog?.confirmLabel}
+            </Button>
+          </div>
+        </form>
+      </DashboardDialog>
+
+      {/* Order details */}
+      <DashboardDialog
+        open={Boolean(orderDetail)}
+        onOpenChange={(open) => !open && setOrderDetail(null)}
+        title={orderDetail ? `Order #${orderNo(orderDetail)}` : "Order"}
+        description="Read-only. Order status changes only through verified Stripe events and refunds."
+      >
+        {orderDetail && (
+          <div className="space-y-3 text-sm">
+            {orderDetailError && <p className="text-xs text-destructive">{orderDetailError}</p>}
+            <div className="flex items-center justify-between px-1">
+              <span className="text-muted-foreground">Status</span>
+              <StatusBadge status={lowerStatus(orderDetail.status)} />
+            </div>
+            <div className="flex items-center justify-between px-1">
+              <span className="text-muted-foreground">Buyer</span>
+              <span className="text-right text-xs">
+                {String((orderDetail.buyer as RecordItem | undefined)?.name ?? "—")}
+                <br />
+                {String((orderDetail.buyer as RecordItem | undefined)?.email ?? "")}
+              </span>
+            </div>
+            <ul className="space-y-1.5 rounded-xl border border-border p-3">
+              {(Array.isArray(orderDetail.items) ? (orderDetail.items as RecordItem[]) : []).map((item, idx) => (
+                <li key={String(item.id ?? idx)} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{String(item.title ?? "Product")}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {String((item.seller as RecordItem | undefined)?.name ?? (item.seller as RecordItem | undefined)?.shopName ?? "Seller")}
+                      {" · "}× {String(item.quantity ?? 1)}
+                      {item.status ? ` · ${label(lowerStatus(item.status))}` : ""}
+                    </p>
+                  </div>
+                  <span className="shrink-0">{formatMoney(item.lineTotal ?? item.unitPrice)}</span>
+                </li>
+              ))}
+            </ul>
+            {[
+              ["Subtotal", formatMoney(orderDetail.subtotal ?? orderDetail.total)],
+              ["Order total", formatMoney(orderDetail.total)],
+              ...(["paid", "fulfilled", "partially_refunded", "refunded"].includes(lowerStatus(orderDetail.status))
+                ? [["Platform fee", formatMoney(orderDetail.platformFee ?? Number(orderDetail.total ?? 0) * (commissionPercent / 100))]]
+                : []),
+              ...(Number(orderDetail.refundedAmount ?? 0) > 0 ? [["Refunded", `−${formatMoney(orderDetail.refundedAmount)}`]] : []),
+              ["Created", formatDate(orderDetail.createdAt)],
+              ...(orderDetail.paidAt ? [["Paid", formatDate(orderDetail.paidAt)]] : []),
+            ].map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between px-1">
+                <span className="text-muted-foreground">{k}</span>
+                <span>{v}</span>
+              </div>
+            ))}
+            <div className="flex items-center justify-between px-1">
+              <span className="text-muted-foreground">Payment</span>
+              {orderDetailLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              ) : txOf(orderDetail) ? (
+                <StatusBadge status={lowerStatus(txOf(orderDetail)?.status)} />
+              ) : (
+                <span className="text-xs text-muted-foreground">Not started</span>
+              )}
+            </div>
+            {Array.isArray(orderDetail.paymentAttempts) && (orderDetail.paymentAttempts as RecordItem[]).length > 1 && (
+              <div className="rounded-xl border border-border p-3">
+                <p className="mb-1.5 text-xs font-semibold">Payment attempts</p>
+                <ul className="space-y-1 text-xs">
+                  {(orderDetail.paymentAttempts as RecordItem[]).map((a, idx) => (
+                    <li key={String(a.id ?? idx)} className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {formatDate(a.createdAt)} · {refOf(a)}
+                      </span>
+                      <StatusBadge status={lowerStatus(a.status)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {Boolean(txOf(orderDetail)?.failureMessage) && (
+              <p className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {String(txOf(orderDetail)?.failureMessage)}
+              </p>
+            )}
+          </div>
+        )}
+      </DashboardDialog>
+
+      {/* Payment details */}
+      <DashboardDialog
+        open={Boolean(paymentDetail)}
+        onOpenChange={(open) => !open && setPaymentDetail(null)}
+        title={paymentDetail ? `Payment for #${orderNo(paymentDetail, paymentDetail.orderId)}` : "Payment"}
+        description="Payments are confirmed only by Stripe. There is no manual 'mark as paid'."
+      >
+        {paymentDetail && (
+          <div className="space-y-3 text-sm">
+            {[
+              ["Status", <StatusBadge key="s" status={lowerStatus(paymentDetail.status)} />],
+              ["Verification", verificationOf(paymentDetail) ? label(verificationOf(paymentDetail)) : "—"],
+              ["Amount", formatMoney(paymentDetail.amount)],
+              ["Provider reference", `${String(paymentDetail.provider ?? "stripe")} ${refOf(paymentDetail)}`],
+              ...(paymentDetail.verifiedBy
+                ? [["Confirmed by", paymentDetail.verifiedBy === "stripe_webhook" ? "Stripe webhook" : "Stripe checkout session"]]
+                : []),
+              ["Platform fee", formatMoney(paymentDetail.commission ?? 0)],
+              ["Created", formatDate(paymentDetail.createdAt)],
+            ].map(([k, v]) => (
+              <div key={String(k)} className="flex items-center justify-between px-1">
+                <span className="text-muted-foreground">{k}</span>
+                <span>{v}</span>
+              </div>
+            ))}
+            {Boolean(paymentDetail.failureMessage) && (
+              <p className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">{String(paymentDetail.failureMessage)}</p>
+            )}
+            {Boolean(paymentDetail.needsReview) && (
+              <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                Needs review: {String(paymentDetail.reviewReason || "flagged by the payment checks")}
+              </p>
+            )}
+            {Array.isArray(paymentDetail.refunds) && (paymentDetail.refunds as RecordItem[]).length > 0 && (
+              <div className="rounded-xl border border-border p-3">
+                <p className="mb-1.5 text-xs font-semibold">Refunds</p>
+                <ul className="space-y-1 text-xs">
+                  {(paymentDetail.refunds as RecordItem[]).map((r, idx) => (
+                    <li key={idx} className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {formatDate(r.createdAt)} · {String(r.reason || r.source || "refund")}
+                      </span>
+                      <span>−{formatMoney(r.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {refundable(paymentDetail) > 0 && (
+              <Button variant="destructive" className="w-full" onClick={() => confirmRefund(paymentDetail)}>
+                <RotateCcw className="h-4 w-4" />
+                Refund…
+              </Button>
+            )}
+          </div>
+        )}
+      </DashboardDialog>
 
       {/* Reject Product Modal */}
       <DashboardDialog
@@ -1123,7 +1948,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
               maxLength={1000}
               aria-invalid={Boolean(rejectTouched && rejectError)}
               aria-describedby={rejectTouched && rejectError ? "reject-reason-error" : undefined}
-              className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              className={textareaClass}
               placeholder="e.g. The download archive is missing the Figma source file promised in the description."
               value={rejectReason}
               onChange={(e) => {
@@ -1182,7 +2007,7 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
               id="archive-reason"
               rows={3}
               maxLength={1000}
-              className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              className={textareaClass}
               placeholder="e.g. Discontinued template replaced by a newer version"
               value={archiveReason}
               onChange={(e) => setArchiveReason(e.target.value)}
@@ -1239,4 +2064,8 @@ export function AdminDashboardClient({ adminName }: { adminName: string }) {
       </DashboardDialog>
     </div>
   );
+}
+
+function AlertNote() {
+  return <ShieldCheck className="h-5 w-5 shrink-0 text-primary" aria-hidden />;
 }
