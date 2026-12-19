@@ -8,20 +8,71 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { updateCartPrices, useCart, type CartItem } from "@/lib/cart";
+import { getCartItems, updateCartPrices, useCart, type CartItem } from "@/lib/cart";
 import { startStripeCheckout } from "@/lib/checkout";
 import { ApiError, apiRequest, formatMoney } from "@/lib/dashboard-api";
 import type { Product } from "@/lib/types";
 
 type RecordItem = Record<string, unknown>;
 
+interface ServerOrder {
+  id: string;
+  orderNumber: string;
+  subtotal: number;
+  total: number;
+  items: { productId: string; title: string; unitPrice: number; quantity: number; lineTotal: number }[];
+}
+
+function parseServerOrder(data: RecordItem | null | undefined): ServerOrder | null {
+  if (!data) return null;
+  const id = String(data.id ?? data._id ?? "");
+  const subtotal = Number(data.subtotal);
+  const total = Number(data.total);
+  if (!id || !Number.isFinite(subtotal) || !Number.isFinite(total)) return null;
+  const rawItems = Array.isArray(data.items) ? (data.items as RecordItem[]) : [];
+  return {
+    id,
+    orderNumber: String(data.orderNumber ?? ""),
+    subtotal,
+    total,
+    items: rawItems.map((item) => {
+      const unitPrice = Number(item.unitPrice ?? 0) || 0;
+      const quantity = Math.max(1, Math.floor(Number(item.quantity ?? 1) || 1));
+      const lineTotalRaw = Number(item.lineTotal);
+      return {
+        productId: String(item.productId ?? ""),
+        title: String(item.title ?? "Digital product"),
+        unitPrice,
+        quantity,
+        lineTotal: Number.isFinite(lineTotalRaw) ? lineTotalRaw : unitPrice * quantity,
+      };
+    }),
+  };
+}
+
 /** Live catalog price for a product (sale price wins when lower). */
-function livePrice(product: RecordItem): { price: number; originalPrice?: number; title?: string } | null {
+function livePrice(product: RecordItem): {
+  price: number;
+  originalPrice?: number;
+  title?: string;
+  stock?: number | null;
+} | null {
   const base = Number(product.price);
   if (!Number.isFinite(base)) return null;
   const sale = product.salePrice === null || product.salePrice === undefined ? NaN : Number(product.salePrice);
   const onSale = Number.isFinite(sale) && sale < base;
-  return { price: onSale ? sale : base, originalPrice: onSale ? base : undefined, title: String(product.title ?? "") || undefined };
+  let stock: number | null | undefined;
+  if (product.stock === null) stock = null;
+  else if (product.stock !== undefined) {
+    const parsedStock = Number(product.stock);
+    if (Number.isFinite(parsedStock) && parsedStock >= 0) stock = Math.floor(parsedStock);
+  }
+  return {
+    price: onSale ? sale : base,
+    originalPrice: onSale ? base : undefined,
+    title: String(product.title ?? "") || undefined,
+    stock,
+  };
 }
 
 interface CheckoutClientProps {
@@ -46,6 +97,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
           originalPrice: directProduct.originalPrice,
           category: directProduct.category,
           quantity: 1,
+          stock: directProduct.stock,
         },
       ];
     }
@@ -56,7 +108,13 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
   // catalog so the summary matches what the server will charge.
   const [unavailable, setUnavailable] = React.useState<string[]>([]);
   const [pricesChecked, setPricesChecked] = React.useState(Boolean(directProduct));
+  const [serverOrder, setServerOrder] = React.useState<ServerOrder | null>(null);
   const cartSlugs = cartItems.map((i) => i.slug).join("|");
+  const cartSignature = cartItems.map((i) => `${i.slug}:${i.quantity}`).join("|");
+  React.useEffect(() => {
+    // Any cart edit invalidates a previously created (unpaid) order summary.
+    setServerOrder(null);
+  }, [cartSignature]);
   React.useEffect(() => {
     if (directProduct || !cartSlugs) {
       setPricesChecked(true);
@@ -65,7 +123,10 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
     let cancelled = false;
     setPricesChecked(false);
     (async () => {
-      const updates: Record<string, { price: number; originalPrice?: number; title?: string }> = {};
+      const updates: Record<
+        string,
+        { price: number; originalPrice?: number; title?: string; stock?: number | null }
+      > = {};
       const missing: string[] = [];
       await Promise.all(
         cartSlugs.split("|").map(async (slug) => {
@@ -103,16 +164,80 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
   );
   const total = checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const discount = Math.max(0, Math.round((subtotal - total) * 100) / 100);
-  const blocked = unavailable.length > 0 || !pricesChecked;
+  const stockBlocked = checkoutItems.some(
+    (item) =>
+      item.stock !== undefined &&
+      item.stock !== null &&
+      (item.stock <= 0 || item.quantity > item.stock)
+  );
+  const blocked = unavailable.length > 0 || stockBlocked || !pricesChecked;
+
+  // Derived summary: once the backend has priced the order, show its numbers.
+  const summaryItems = serverOrder
+    ? serverOrder.items.map((item) => ({
+        key: item.productId || item.title,
+        title: item.title,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        lineTotal: item.lineTotal,
+      }))
+    : checkoutItems.map((item) => ({
+        key: item.slug,
+        title: item.title,
+        quantity: item.quantity,
+        unitPrice: item.price,
+        lineTotal: item.price * item.quantity,
+      }));
+  const displaySubtotal = serverOrder ? serverOrder.subtotal : subtotal;
+  const displayTotal = serverOrder ? serverOrder.total : total;
+  const displayDiscount = serverOrder
+    ? Math.max(0, Math.round((serverOrder.subtotal - serverOrder.total) * 100) / 100)
+    : discount;
+
+  const submittingRef = React.useRef(false);
 
   const handlePayWithStripe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (checkoutItems.length === 0 || submitting || blocked) return;
+    if (submittingRef.current || submitting) return;
+    const latestCart = directProduct ? checkoutItems : getCartItems();
+    const payItems = latestCart.filter(
+      (item) => item.productId && Number.isFinite(item.quantity) && item.quantity >= 1
+    );
+    if (payItems.length === 0) {
+      setError("Your cart is empty. Add a product before checking out.");
+      return;
+    }
+    if (
+      payItems.some(
+        (item) =>
+          item.stock !== undefined &&
+          item.stock !== null &&
+          (item.stock <= 0 || item.quantity > item.stock)
+      )
+    ) {
+      setError("Some items exceed available stock. Update your cart and try again.");
+      return;
+    }
+    if (unavailable.length > 0 || !pricesChecked) return;
+
+    submittingRef.current = true;
     setError(null);
     setSubmitting(true);
 
-    const productIds = checkoutItems.map((i) => i.productId);
-    const signature = checkoutItems.map((i) => `${i.productId}x${i.quantity}`).sort().join(",");
+    const orderItems = payItems.map((item) => ({
+      productId: item.productId,
+      quantity: Math.floor(item.quantity),
+    }));
+    const productIds = orderItems.map((i) => i.productId);
+    const billing = {
+      name: billingName.trim(),
+      email: billingEmail.trim(),
+      country: country.trim(),
+    };
+    const signature = `${orderItems
+      .map((i) => `${i.productId}x${i.quantity}`)
+      .sort()
+      .join(",")}|${billing.name}|${billing.email}|${billing.country}`;
 
     try {
       let orderId = createdOrder.current?.signature === signature ? createdOrder.current.orderId : "";
@@ -121,23 +246,22 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
         const orderRes = await apiRequest<RecordItem>("/orders", {
           method: "POST",
           body: JSON.stringify({
-            items: checkoutItems.map((i) => ({ productId: i.productId, quantity: i.quantity })),
-            billingDetails: {
-              name: billingName.trim(),
-              email: billingEmail.trim(),
-              country: country.trim(),
-            },
+            items: orderItems,
+            billingDetails: billing,
           }),
         });
         orderId = String(orderRes.data?.id ?? orderRes.data?._id ?? "");
         if (!orderId) throw new Error("Order created but no order ID was returned.");
         createdOrder.current = { signature, orderId };
+        const priced = parseServerOrder(orderRes.data);
+        if (priced) setServerOrder(priced);
       }
 
       // 2. Hosted Stripe Checkout (the backend reuses an open session for this order).
       const url = await startStripeCheckout({ orderId, productIds, fromCart: !directProduct });
       window.location.assign(url);
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : "Unable to start Stripe checkout.");
       setSubmitting(false);
     }
@@ -225,6 +349,16 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
               </div>
             )}
 
+            {stockBlocked && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>Some quantities exceed available stock. Update your cart to continue.</span>
+              </div>
+            )}
+
             <Button type="submit" size="lg" className="w-full" disabled={submitting || blocked}>
               {submitting ? (
                 <>
@@ -234,7 +368,7 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
               ) : (
                 <>
                   <CreditCard className="h-4 w-4" />
-                  {pricesChecked ? `Pay ${formatMoney(total)} with Stripe` : "Checking prices…"}
+                  {pricesChecked ? `Pay ${formatMoney(displayTotal)} with Stripe` : "Checking prices…"}
                 </>
               )}
             </Button>
@@ -251,34 +385,29 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
       <Card className="lg:col-span-2">
         <CardHeader>
           <CardTitle>Order Summary</CardTitle>
-          <CardDescription>{checkoutItems.length} item(s)</CardDescription>
+          <CardDescription>{summaryItems.length} item(s)</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <ul className="divide-y divide-border/70">
-            {checkoutItems.map((item) => (
-              <li key={item.slug} className="flex items-center justify-between gap-3 py-3 first:pt-0">
+            {summaryItems.map((item) => (
+              <li key={item.key} className="flex items-center justify-between gap-3 py-3 first:pt-0">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{item.title}</p>
                   <p className="text-xs text-muted-foreground">
                     Qty {item.quantity}
-                    {unavailable.includes(item.slug) && (
+                    {unavailable.includes(item.key) && (
                       <span className="ml-1 font-medium text-destructive">· No longer available</span>
                     )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-right">
-                    {item.originalPrice !== undefined && item.originalPrice > item.price && (
-                      <span className="mr-1.5 text-xs text-muted-foreground line-through">
-                        {formatMoney(item.originalPrice * item.quantity)}
-                      </span>
-                    )}
-                    <span className="text-sm font-semibold">{formatMoney(item.price * item.quantity)}</span>
+                    <span className="text-sm font-semibold">{formatMoney(item.lineTotal)}</span>
                   </span>
-                  {!directProduct && (
+                  {!directProduct && !serverOrder && (
                     <button
                       type="button"
-                      onClick={() => removeItem(item.slug)}
+                      onClick={() => removeItem(item.key)}
                       aria-label={`Remove ${item.title}`}
                       className="text-muted-foreground hover:text-destructive"
                     >
@@ -293,20 +422,22 @@ export function CheckoutClient({ directProduct, user }: CheckoutClientProps) {
           <dl className="space-y-2 border-t border-border pt-4 text-sm">
             <div className="flex items-center justify-between">
               <dt className="text-muted-foreground">Subtotal</dt>
-              <dd className="font-medium">{formatMoney(subtotal)}</dd>
+              <dd className="font-medium">{formatMoney(displaySubtotal)}</dd>
             </div>
             <div className="flex items-center justify-between">
               <dt className="text-muted-foreground">Discount</dt>
-              <dd className={discount > 0 ? "font-medium text-[hsl(var(--mint-strong))] dark:text-mint" : "font-medium"}>
-                {discount > 0 ? `−${formatMoney(discount)}` : formatMoney(0)}
+              <dd className={displayDiscount > 0 ? "font-medium text-[hsl(var(--mint-strong))] dark:text-mint" : "font-medium"}>
+                {displayDiscount > 0 ? `−${formatMoney(displayDiscount)}` : formatMoney(0)}
               </dd>
             </div>
             <div className="flex items-center justify-between border-t border-border pt-3">
               <dt className="font-medium text-muted-foreground">Total</dt>
-              <dd className="font-display text-2xl font-bold">{formatMoney(total)}</dd>
+              <dd className="font-display text-2xl font-bold">{formatMoney(displayTotal)}</dd>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Final amount is confirmed by the server before payment.
+              {serverOrder
+                ? "Totals shown are calculated by the server."
+                : "Final amount is confirmed by the server before payment."}
             </p>
           </dl>
         </CardContent>

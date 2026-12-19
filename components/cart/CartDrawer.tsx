@@ -24,6 +24,9 @@ interface CartDrawerProps {
 export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
   const { items, total, count, updateQuantity, removeItem } = useCart();
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
+  const hasStockIssue = items.some(
+    (item) => item.stock !== undefined && item.stock !== null && item.stock <= 0
+  );
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -130,7 +133,9 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
 
                       {atMax && item.stock !== undefined && (
                         <p className="mt-1 text-[11px] text-muted-foreground">
-                          Maximum available quantity reached
+                          {item.stock <= 0
+                            ? "Out of stock — remove to continue"
+                            : "Maximum available quantity reached"}
                         </p>
                       )}
                     </div>
@@ -148,12 +153,24 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
                 Final amount and taxes are confirmed at checkout.
               </p>
 
-              <Button asChild size="lg" className="mt-4 w-full" onClick={close}>
-                <Link href="/checkout">
-                  Checkout
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </Button>
+              {hasStockIssue ? (
+                <>
+                  <Button type="button" size="lg" className="mt-4 w-full" disabled>
+                    Checkout
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                  <p role="alert" className="mt-2 text-xs text-destructive">
+                    Some items are out of stock. Remove them to continue.
+                  </p>
+                </>
+              ) : (
+                <Button asChild size="lg" className="mt-4 w-full" onClick={close}>
+                  <Link href="/checkout">
+                    Checkout
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"

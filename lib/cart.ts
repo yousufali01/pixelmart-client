@@ -24,16 +24,30 @@ export const MIN_CART_QUANTITY = 1;
 /** Existing per-item cap used when the catalog does not report stock. */
 export const DEFAULT_MAX_CART_QUANTITY = 10;
 
-/** Highest quantity allowed for an item (available stock, otherwise the cap). */
+/**
+ * Highest quantity allowed for an item. When the catalog reports finite stock
+ * (including 0 for sold out) that wins; `undefined`/`null` means unlimited.
+ */
 export function getCartItemMaxQuantity(item: Pick<CartItem, "stock">): number {
-  const stock = Number(item.stock);
-  if (Number.isFinite(stock) && stock >= MIN_CART_QUANTITY) return Math.floor(stock);
+  if (item.stock !== undefined && item.stock !== null) {
+    const stock = Number(item.stock);
+    if (Number.isFinite(stock)) return Math.max(0, Math.floor(stock));
+  }
   return DEFAULT_MAX_CART_QUANTITY;
 }
 
 function clampQuantity(quantity: number, item: Pick<CartItem, "stock">): number {
+  const max = getCartItemMaxQuantity(item);
+  if (max < MIN_CART_QUANTITY) return max;
   if (!Number.isFinite(quantity)) return MIN_CART_QUANTITY;
-  return Math.min(getCartItemMaxQuantity(item), Math.max(MIN_CART_QUANTITY, Math.round(quantity)));
+  return Math.min(max, Math.max(MIN_CART_QUANTITY, Math.round(quantity)));
+}
+
+export interface AddToCartResult {
+  added: boolean;
+  reason?: "out-of-stock" | "max-quantity";
+  quantity: number;
+  max: number;
 }
 
 function readStorage(): CartItem[] {
@@ -58,18 +72,33 @@ function writeStorage(items: CartItem[]) {
   }
 }
 
-export function addToCart(item: Omit<CartItem, "quantity">) {
+export function addToCart(item: Omit<CartItem, "quantity">): AddToCartResult {
   const items = readStorage();
   const existing = items.find((i) => i.slug === item.slug);
-  if (existing) {
-    const next: CartItem = { ...existing, ...item, quantity: existing.quantity + 1 };
-    next.quantity = clampQuantity(next.quantity, next);
-    writeStorage(items.map((i) => (i.slug === item.slug ? next : i)));
-  } else {
-    const next: CartItem = { ...item, quantity: MIN_CART_QUANTITY };
-    next.quantity = clampQuantity(next.quantity, next);
-    writeStorage([...items, next]);
+  const merged: CartItem = existing
+    ? { ...existing, ...item, quantity: existing.quantity + 1 }
+    : { ...item, quantity: MIN_CART_QUANTITY };
+  const max = getCartItemMaxQuantity(merged);
+
+  if (max < MIN_CART_QUANTITY) {
+    return { added: false, reason: "out-of-stock", quantity: 0, max };
   }
+  if (existing && existing.quantity >= max) {
+    return { added: false, reason: "max-quantity", quantity: existing.quantity, max };
+  }
+
+  merged.quantity = clampQuantity(merged.quantity, merged);
+  if (existing) {
+    writeStorage(items.map((i) => (i.slug === item.slug ? merged : i)));
+  } else {
+    writeStorage([...items, merged]);
+  }
+  return { added: true, quantity: merged.quantity, max };
+}
+
+/** Latest persisted cart snapshot (safe to call from event handlers). */
+export function getCartItems(): CartItem[] {
+  return readStorage();
 }
 
 /** Sets an item's quantity, clamped between 1 and its available stock. */
@@ -98,16 +127,40 @@ export function removePurchasedFromCart(productIds: string[]) {
   if (remaining.length !== items.length) writeStorage(remaining);
 }
 
-/** Replaces stored prices with current catalog prices (by slug). */
-export function updateCartPrices(updates: Record<string, { price: number; originalPrice?: number; title?: string }>) {
+/** Replaces stored prices/stock with current catalog values (by slug). */
+export function updateCartPrices(
+  updates: Record<
+    string,
+    { price: number; originalPrice?: number; title?: string; stock?: number | null }
+  >
+) {
   const items = readStorage();
   let changed = false;
   const next = items.map((i) => {
     const u = updates[i.slug];
     if (!u) return i;
-    if (u.price === i.price && u.originalPrice === i.originalPrice && (!u.title || u.title === i.title)) return i;
+    const nextStock =
+      u.stock === undefined
+        ? i.stock
+        : u.stock === null || !Number.isFinite(Number(u.stock))
+          ? undefined
+          : Math.max(0, Math.floor(Number(u.stock)));
+    const nextTitle = u.title || i.title;
+    const nextItem: CartItem = { ...i, price: u.price, originalPrice: u.originalPrice, title: nextTitle, stock: nextStock };
+    if (getCartItemMaxQuantity(nextItem) >= MIN_CART_QUANTITY) {
+      nextItem.quantity = clampQuantity(i.quantity, nextItem);
+    }
+    if (
+      nextItem.price === i.price &&
+      nextItem.originalPrice === i.originalPrice &&
+      nextItem.title === i.title &&
+      nextItem.stock === i.stock &&
+      nextItem.quantity === i.quantity
+    ) {
+      return i;
+    }
     changed = true;
-    return { ...i, price: u.price, originalPrice: u.originalPrice, title: u.title || i.title };
+    return nextItem;
   });
   if (changed) writeStorage(next);
 }

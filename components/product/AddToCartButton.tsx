@@ -14,9 +14,10 @@ export function AddToCartButton({ product }: { product: Product }) {
   const { openCart } = useCartDrawer();
   const { toast } = useToast();
   const [added, setAdded] = React.useState(false);
+  const outOfStock = product.stock !== undefined && product.stock !== null && product.stock <= 0;
 
   const handleAdd = () => {
-    addItem({
+    const result = addItem({
       productId: product.id || product.slug,
       slug: product.slug,
       title: product.title,
@@ -25,11 +26,29 @@ export function AddToCartButton({ product }: { product: Product }) {
       category: product.category,
       stock: product.stock,
     });
-    toast.success("Added to cart", `${product.title} is now in your cart.`);
+    if (result.added) {
+      toast.success("Added to cart", `${product.title} is now in your cart.`);
+      setAdded(true);
+      window.setTimeout(() => setAdded(false), 1600);
+    } else if (result.reason === "max-quantity") {
+      toast.info(
+        "Maximum quantity reached",
+        `${product.title} is already at the maximum available quantity (${result.max}).`
+      );
+    } else {
+      toast.error("Out of stock", `${product.title} is currently unavailable.`);
+    }
     openCart();
-    setAdded(true);
-    window.setTimeout(() => setAdded(false), 1600);
   };
+
+  if (outOfStock) {
+    return (
+      <Button type="button" variant="outline" size="lg" className="w-full" disabled>
+        <ShoppingCart className="h-4 w-4" />
+        Out of Stock
+      </Button>
+    );
+  }
 
   return (
     <Button type="button" variant="outline" size="lg" className="w-full" onClick={handleAdd}>

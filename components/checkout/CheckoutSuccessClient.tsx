@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -26,7 +27,8 @@ import {
   verifyCheckoutSession,
   type CheckoutVerification,
 } from "@/lib/checkout";
-import { ApiError, formatMoney } from "@/lib/dashboard-api";
+import { ApiError, formatDate, formatMoney } from "@/lib/dashboard-api";
+import { useToast } from "@/providers/ToastProvider";
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_LIMIT_MS = 90_000;
@@ -37,6 +39,8 @@ type ViewState =
   | { kind: "error"; message: string; signIn?: boolean };
 
 export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
+  const router = useRouter();
+  const { toast } = useToast();
   const [view, setView] = React.useState<ViewState>(
     sessionId ? { kind: "verifying" } : { kind: "error", message: "No checkout session was provided." }
   );
@@ -44,6 +48,9 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
   const [retrying, setRetrying] = React.useState(false);
   const [retryError, setRetryError] = React.useState<string | null>(null);
   const startedAt = React.useRef(Date.now());
+  const retryingRef = React.useRef(false);
+  const notifiedRef = React.useRef<string | null>(null);
+  const finalizedRef = React.useRef<string | null>(null);
 
   const verify = React.useCallback(async () => {
     if (!sessionId) return null;
@@ -51,12 +58,33 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
       const result = await verifyCheckoutSession(sessionId);
       setView({ kind: "result", result });
       if (result.state === "paid" || result.state === "already_paid") {
-        // Only a backend-confirmed payment clears the purchased items (once).
-        const record = findPendingCheckout(sessionId);
-        if (record && !record.cartCleared) {
-          if (record.fromCart) removePurchasedFromCart(record.productIds);
-          markCartCleared(sessionId);
+        if (finalizedRef.current !== sessionId) {
+          finalizedRef.current = sessionId;
+          // Only a backend-confirmed payment clears the purchased items (once).
+          const record = findPendingCheckout(sessionId);
+          if (record && !record.cartCleared) {
+            if (record.fromCart) removePurchasedFromCart(record.productIds);
+            markCartCleared(sessionId);
+          }
+          // Refresh order history / server-rendered dashboard data.
+          window.dispatchEvent(new Event("pixelmart-orders-updated"));
+          router.refresh();
         }
+        if (result.state === "paid" && notifiedRef.current !== sessionId) {
+          notifiedRef.current = sessionId;
+          toast.success("Payment successful! Your order has been placed.");
+        }
+      } else if (
+        (result.state === "failed" || result.state === "expired") &&
+        notifiedRef.current !== `${sessionId}:${result.state}`
+      ) {
+        notifiedRef.current = `${sessionId}:${result.state}`;
+        toast.error(
+          result.state === "failed" ? "Payment failed" : "Checkout session expired",
+          result.state === "failed"
+            ? result.failureMessage || "Your payment didn't go through and you were not charged."
+            : "The checkout session expired before payment was completed. You were not charged."
+        );
       }
       return result;
     } catch (err) {
@@ -73,7 +101,7 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
       }
       return null;
     }
-  }, [sessionId]);
+  }, [sessionId, router, toast]);
 
   // Verify on load (and on refresh); keep checking while Stripe/webhook is still processing.
   React.useEffect(() => {
@@ -108,7 +136,8 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
   };
 
   const retryPayment = async (result: CheckoutVerification) => {
-    if (!result.orderId) return;
+    if (!result.orderId || retryingRef.current) return;
+    retryingRef.current = true;
     setRetrying(true);
     setRetryError(null);
     try {
@@ -120,8 +149,9 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId?: string }) {
       });
       window.location.assign(url);
     } catch (err) {
-      setRetryError(err instanceof Error ? err.message : "Unable to restart checkout.");
+      retryingRef.current = false;
       setRetrying(false);
+      setRetryError(err instanceof Error ? err.message : "Unable to restart checkout.");
     }
   };
 
@@ -365,34 +395,60 @@ function OrderSummary({ result }: { result: CheckoutVerification }) {
   if (!result.orderNumber && result.total === null && result.items.length === 0) return null;
   const discount =
     result.subtotal !== null && result.total !== null ? Math.max(0, result.subtotal - result.total) : 0;
+  const dateValue = result.paidAt || result.createdAt;
   return (
     <div className="rounded-xl bg-muted/50 px-4 py-3 text-left text-sm">
-      <div className="flex items-center justify-between">
-        <span className="text-muted-foreground">
-          {result.orderNumber ? `Order #${result.orderNumber.slice(-8)}` : "Order"}
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate font-medium text-foreground">
+          {result.orderNumber ? `Order #${result.orderNumber}` : "Order"}
         </span>
         <StatusBadge status={result.orderStatus || result.paymentStatus || "PENDING"} />
       </div>
+      {(result.paymentStatus || dateValue) && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          {result.paymentStatus && (
+            <span>
+              Payment: <span className="font-medium text-foreground">{result.paymentStatus}</span>
+            </span>
+          )}
+          {dateValue && (
+            <span>
+              {result.paidAt ? "Paid" : "Created"} {formatDate(dateValue)}
+            </span>
+          )}
+        </div>
+      )}
       {result.items.length > 0 && (
-        <ul className="mt-2 space-y-1">
+        <ul className="mt-3 space-y-1.5 border-t border-border/70 pt-2">
           {result.items.map((item, idx) => (
-            <li key={idx} className="flex items-center justify-between gap-3">
-              <span className="truncate">{item.title}</span>
-              <span>{formatMoney(item.lineTotal)}</span>
+            <li key={item.productId || idx} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block truncate">{item.title}</span>
+                <span className="text-xs text-muted-foreground">
+                  {item.quantity} × {formatMoney(item.unitPrice)}
+                </span>
+              </div>
+              <span className="shrink-0 tabular-nums">{formatMoney(item.lineTotal)}</span>
             </li>
           ))}
         </ul>
       )}
+      {result.subtotal !== null && (
+        <div className="mt-2 flex items-center justify-between border-t border-border/70 pt-2 text-xs text-muted-foreground">
+          <span>Subtotal</span>
+          <span className="tabular-nums">{formatMoney(result.subtotal)}</span>
+        </div>
+      )}
       {discount > 0 && (
-        <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+        <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
           <span>Discount</span>
-          <span>−{formatMoney(discount)}</span>
+          <span className="tabular-nums">−{formatMoney(discount)}</span>
         </div>
       )}
       {result.total !== null && (
         <div className="mt-2 flex items-center justify-between border-t border-border/70 pt-2 font-semibold">
           <span>Total</span>
-          <span>{formatMoney(result.total)}</span>
+          <span className="tabular-nums">{formatMoney(result.total)}</span>
         </div>
       )}
     </div>

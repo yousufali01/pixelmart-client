@@ -13,6 +13,7 @@ import {
   type CheckoutState,
   type PendingCheckout,
 } from "@/lib/checkout";
+import { useToast } from "@/providers/ToastProvider";
 
 /**
  * Stripe sends the buyer here when they leave Checkout. The page re-reads the
@@ -20,15 +21,20 @@ import {
  * buyer resume payment for the same order. The cart is never touched here.
  */
 export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
+  const { toast } = useToast();
   const [record, setRecord] = React.useState<PendingCheckout | null>(null);
   const [state, setState] = React.useState<CheckoutState | "checking" | "none">("checking");
+  const [failureMessage, setFailureMessage] = React.useState("");
   const [resuming, setResuming] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const resumingRef = React.useRef(false);
+  const notifiedRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     // The backend adds ?order_id= to the cancel URL; it is only a lookup key
     // (GET /orders/:id enforces ownership). Older links fall back to this
     // browser's most recent checkout.
+    let cancelled = false;
     const latest = latestPendingCheckout();
     const target: PendingCheckout | null = orderId
       ? latest?.orderId === orderId
@@ -43,12 +49,36 @@ export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
       return;
     }
     verifyOrder(target.orderId, target.paymentId || undefined)
-      .then((result) => setState(result.state))
-      .catch(() => setState("none"));
-  }, [orderId]);
+      .then((result) => {
+        if (cancelled) return;
+        setState(result.state);
+        setFailureMessage(result.failureMessage);
+        if (notifiedRef.current === target.orderId) return;
+        notifiedRef.current = target.orderId;
+        if (result.state === "failed") {
+          toast.error(
+            "Payment failed",
+            result.failureMessage || "Your payment was not completed and you were not charged."
+          );
+        } else if (result.state === "expired") {
+          toast.error("Checkout session expired", "You were not charged. You can start payment again.");
+        } else if (result.state === "pending" || result.state === "cancelled") {
+          toast.info("Checkout cancelled", "Your cart items are still saved.");
+        } else if (result.state === "paid") {
+          toast.success("Payment already completed", "This order has already been paid.");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setState("none");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, toast]);
 
   const resume = async () => {
-    if (!record) return;
+    if (!record || resumingRef.current) return;
+    resumingRef.current = true;
     setResuming(true);
     setError(null);
     try {
@@ -59,8 +89,9 @@ export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
       });
       window.location.assign(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to resume checkout.");
+      resumingRef.current = false;
       setResuming(false);
+      setError(err instanceof Error ? err.message : "Unable to resume checkout.");
     }
   };
 
@@ -89,15 +120,25 @@ export function CheckoutCancelClient({ orderId }: { orderId?: string }) {
   }
 
   const canResume = record && (state === "pending" || state === "expired" || state === "failed");
+  const heading =
+    state === "failed"
+      ? "Payment Failed"
+      : state === "expired"
+        ? "Checkout Expired"
+        : "Checkout Cancelled";
+  const description =
+    state === "failed"
+      ? failureMessage || "Your payment was not completed and you were not charged. Your cart items are still saved."
+      : state === "expired"
+        ? "This checkout session expired before payment was completed. You were not charged. Your cart items are still saved."
+        : "Your payment was not completed and no charges were made. Your cart items are still saved.";
 
   return (
     <Card className="mx-auto max-w-lg text-center">
       <CardHeader>
         <XCircle className="mx-auto h-14 w-14 text-muted-foreground" />
-        <CardTitle className="mt-3 text-2xl">Checkout Cancelled</CardTitle>
-        <CardDescription>
-          Your payment was not completed and no charges were made. Your cart items are still saved.
-        </CardDescription>
+        <CardTitle className="mt-3 text-2xl">{heading}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {error && (

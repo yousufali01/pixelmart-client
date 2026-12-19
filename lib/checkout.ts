@@ -88,7 +88,15 @@ export interface CheckoutVerification {
   total: number | null;
   currency: string;
   failureMessage: string;
-  items: { title: string; lineTotal: number }[];
+  items: {
+    productId: string;
+    title: string;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }[];
+  paidAt: string;
+  createdAt: string;
   /** Hosted Checkout URL to resume an unfinished payment, when the backend offers one. */
   checkoutUrl: string;
 }
@@ -102,7 +110,7 @@ export function resolveCheckoutState(paymentStatus: string, orderStatus: string,
   const order = orderStatus.toLowerCase();
   if (order === "refunded" || pay === "refunded") return "refunded";
   if (pay === "succeeded" || order === "paid" || order === "fulfilled" || order === "partially_refunded") return "paid";
-  if (order === "cancelled") return "cancelled";
+  if (order === "cancelled" || order === "canceled" || pay === "cancelled" || pay === "canceled") return "cancelled";
   if (pay === "failed" || order === "failed") return "failed";
   if (pay === "expired") return "expired";
   if (pay === "requires_payment" || order === "pending") {
@@ -131,7 +139,22 @@ function fromOrder(order: RecordItem | null, payment: RecordItem | null, extra: 
     total: numOrNull(extra.total ?? order?.total ?? extra.amount ?? payment?.amount),
     currency: str(extra.currency ?? order?.currency ?? payment?.currency) || "USD",
     failureMessage: str(extra.failureMessage ?? payment?.failureMessage),
-    items: items.map((i) => ({ title: str(i.title) || "Digital product", lineTotal: Number(i.lineTotal ?? i.unitPrice ?? 0) })),
+    items: items.map((i) => {
+      const unitPrice = Number(i.unitPrice ?? 0) || 0;
+      const quantityRaw = Number(i.quantity ?? 1);
+      const quantity = Number.isFinite(quantityRaw) && quantityRaw > 0 ? Math.floor(quantityRaw) : 1;
+      const lineTotalRaw = Number(i.lineTotal);
+      const lineTotal = Number.isFinite(lineTotalRaw) ? lineTotalRaw : unitPrice * quantity;
+      return {
+        productId: str(i.productId),
+        title: str(i.title) || "Digital product",
+        unitPrice,
+        quantity,
+        lineTotal,
+      };
+    }),
+    paidAt: str(extra.paidAt ?? order?.paidAt),
+    createdAt: str(extra.createdAt ?? order?.createdAt),
     // Only Stripe's hosted checkout may be offered as a "resume payment" link.
     checkoutUrl: /^https:\/\/checkout\.stripe\.com\//.test(str(extra.checkoutUrl)) ? str(extra.checkoutUrl) : "",
   };

@@ -280,6 +280,17 @@ export function BuyerDashboardClient({ initialUser }: BuyerDashboardClientProps)
     void loadStats();
   }, [loadOrders, loadDownloads, loadReviews, loadProfile, loadStats]);
 
+  // A confirmed payment on the success page asks open buyer views to refresh.
+  React.useEffect(() => {
+    const refresh = () => {
+      void loadOrders();
+      void loadDownloads();
+      void loadStats();
+    };
+    window.addEventListener("pixelmart-orders-updated", refresh);
+    return () => window.removeEventListener("pixelmart-orders-updated", refresh);
+  }, [loadOrders, loadDownloads, loadStats]);
+
   // Fallbacks from the buyer's own orders, used only if GET /dashboard/buyer is unavailable.
   const paidOrders = orders.filter((o) => PAID_ORDER_STATUSES.includes(statusOf(o)));
   const totalPurchases = stats ? Number(stats.totalPurchases ?? stats.ordersCount ?? 0) : paidOrders.length;
