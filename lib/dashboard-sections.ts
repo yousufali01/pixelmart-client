@@ -32,6 +32,17 @@ export const ADMIN_SECTIONS = {
 
 export type SectionMap = Readonly<Record<string, string>>;
 
+/** Fired by the dashboard sidebar after it pushes a section route itself. */
+export const DASHBOARD_NAV_EVENT = "pixelmart:dashboard-nav";
+
+/** True when `path` is a tab route that the mounted dashboard client renders. */
+export function isTabPath(base: string, map: SectionMap, path: string): boolean {
+  if (path === base) return true;
+  if (!path.startsWith(`${base}/`)) return false;
+  const rest = path.slice(base.length + 1);
+  return !rest.includes("/") && sectionTab(map, rest) !== undefined;
+}
+
 export function sectionTab(map: SectionMap, segment: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(map, segment) ? map[segment] : undefined;
 }
@@ -68,7 +79,11 @@ export function useDashboardTab(
       setTab(sectionTab(map, rest) ?? defaultTab);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    window.addEventListener(DASHBOARD_NAV_EVENT, onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener(DASHBOARD_NAV_EVENT, onPop);
+    };
   }, [base, map, defaultTab]);
 
   return [tab, change];

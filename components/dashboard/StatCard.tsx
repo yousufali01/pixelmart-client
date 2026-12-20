@@ -1,17 +1,28 @@
 import type { LucideIcon } from "lucide-react";
 
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+
+export type StatTone = "violet" | "mint" | "navy" | "amber" | "rose" | "sky";
 
 interface StatCardProps {
   title: string;
   value: string | number;
   subtitle?: string;
   icon: LucideIcon;
-  tone?: "violet" | "mint" | "navy";
+  tone?: StatTone;
   loading?: boolean;
+  className?: string;
 }
+
+const TONES: Record<StatTone, string> = {
+  violet: "bg-primary/10 text-primary ring-primary/15",
+  mint: "bg-mint/15 text-[hsl(var(--mint-strong))] ring-mint/20",
+  navy: "bg-navy/10 text-navy ring-navy/10 dark:bg-white/10 dark:text-white dark:ring-white/10",
+  amber: "bg-amber-500/10 text-amber-600 ring-amber-500/20 dark:text-amber-400",
+  rose: "bg-rose-500/10 text-rose-600 ring-rose-500/20 dark:text-rose-400",
+  sky: "bg-sky-500/10 text-sky-600 ring-sky-500/20 dark:text-sky-400",
+};
 
 export function StatCard({
   title,
@@ -20,41 +31,39 @@ export function StatCard({
   icon: Icon,
   tone = "violet",
   loading = false,
+  className,
 }: StatCardProps) {
-  const toneClasses =
-    tone === "mint"
-      ? "bg-mint/15 text-mint"
-      : tone === "navy"
-        ? "bg-navy/10 text-navy dark:bg-white/10 dark:text-white"
-        : "bg-primary/10 text-primary";
-
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between gap-4 p-6">
-        <div className="min-w-0 space-y-1.5">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {title}
-          </p>
-          {loading ? (
-            <Skeleton className="h-8 w-24" />
-          ) : (
-            <p className="truncate font-display text-2xl font-bold tracking-tight sm:text-3xl">
-              {value}
-            </p>
-          )}
-          {subtitle && (
-            <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
-          )}
-        </div>
+    <div
+      className={cn(
+        "group relative overflow-hidden rounded-2xl border border-border/70 bg-card p-5 shadow-card transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-card-hover",
+        className
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[13px] font-medium text-muted-foreground">{title}</p>
         <span
           className={cn(
-            "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl",
-            toneClasses
+            "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 transition-transform duration-300 group-hover:scale-105",
+            TONES[tone]
           )}
         >
-          <Icon className="h-5 w-5" />
+          <Icon className="h-[18px] w-[18px]" />
         </span>
-      </CardContent>
-    </Card>
+      </div>
+      {loading ? (
+        <Skeleton className="mt-2 h-8 w-28" />
+      ) : (
+        <p className="mt-1 truncate font-display text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]">
+          {value}
+        </p>
+      )}
+      {subtitle &&
+        (loading ? (
+          <Skeleton className="mt-2 h-3 w-36" />
+        ) : (
+          <p className="mt-1.5 truncate text-xs text-muted-foreground">{subtitle}</p>
+        ))}
+    </div>
   );
 }

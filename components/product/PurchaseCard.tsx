@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Bolt, ShieldCheck, Zap } from "lucide-react";
+import { Bolt, ShieldCheck } from "lucide-react";
 
-import { AddToCartButton } from "@/components/product/AddToCartButton";
+import { PurchaseActions } from "@/components/product/PurchaseActions";
 import { Avatar } from "@/components/product/Avatar";
 import { RatingStars } from "@/components/product/RatingStars";
 import { Badge } from "@/components/ui/badge";
@@ -43,13 +43,7 @@ export function PurchaseCard({ product }: { product: Product }) {
       </div>
 
       <div className="flex flex-col gap-2.5">
-        <Button asChild size="lg" className="w-full">
-          <Link href={`/checkout?product=${product.slug}`}>
-            <Zap className="h-4 w-4" />
-            Buy now
-          </Link>
-        </Button>
-        <AddToCartButton product={product} />
+        <PurchaseActions product={product} />
         <Button asChild variant="ghost" size="sm" className="w-full text-muted-foreground">
           <Link href="/contact">Contact creator</Link>
         </Button>

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CreditCard,
   Download,
+  History,
   Eye,
   KeyRound,
   Package,
@@ -22,7 +23,7 @@ import {
 } from "lucide-react";
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
-import { DashboardTabs, type TabItem } from "@/components/dashboard/DashboardTabs";
+import { TrendChart } from "@/components/dashboard/Charts";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
@@ -156,7 +157,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
   // Aggregated stats (GET /dashboard/buyer, MongoDB aggregation)
   const [stats, setStats] = React.useState<RecordItem | null>(null);
   const [statsLoading, setStatsLoading] = React.useState(true);
-  const [activeTab, setActiveTab] = useDashboardTab("/dashboard/buyer", BUYER_SECTIONS, "orders", initialTab);
+  const [activeTab, setActiveTab] = useDashboardTab("/dashboard/buyer", BUYER_SECTIONS, "overview", initialTab);
 
   // Orders & Purchases
   const [orders, setOrders] = React.useState<RecordItem[]>([]);
@@ -629,17 +630,59 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
     }
   };
 
-  const tabs: TabItem[] = [
-    { id: "orders", label: "Purchases & Orders", icon: ShoppingBag, badge: orders.length },
-    {
-      id: "downloads",
-      label: "Downloads",
-      icon: Download,
-      badge: downloads.filter((d) => availabilityOf(d).state === "available").length,
-    },
-    { id: "reviews", label: "My Reviews", icon: MessageSquare, badge: reviews.length },
-    { id: "profile", label: "Profile", icon: User },
-  ];
+  /** 12-month purchase activity: the backend's aggregation, else the buyer's own paid orders. */
+  const activity = React.useMemo(() => {
+    const keys: string[] = [];
+    const now = new Date();
+    for (let i = 11; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    }
+    const label = (key: string, year: boolean) => {
+      const [y, m] = key.split("-").map(Number);
+      return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", ...(year ? { year: "numeric" } : {}) });
+    };
+    const rows = new Map(keys.map((k) => [k, { orders: 0, spent: 0 }]));
+    if (Array.isArray(stats?.monthlyActivity)) {
+      for (const m of stats.monthlyActivity as RecordItem[]) {
+        const row = rows.get(String(m.month ?? ""));
+        if (row) {
+          row.orders = Number(m.orders ?? 0);
+          row.spent = Number(m.spent ?? 0);
+        }
+      }
+    } else {
+      for (const o of orders) {
+        if (!["paid", "fulfilled", "partially_refunded"].includes(String(o.status ?? "").toLowerCase())) continue;
+        const d = new Date(String(o.paidAt ?? o.createdAt ?? ""));
+        if (Number.isNaN(d.getTime())) continue;
+        const row = rows.get(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+        if (!row) continue;
+        row.orders += 1;
+        row.spent += Number(o.total ?? 0) - Number(o.refundedAmount ?? 0);
+      }
+    }
+    return keys.map((k) => ({ label: label(k, false), fullLabel: label(k, true), ...rows.get(k)! }));
+  }, [stats, orders]);
+  const activityLoading = statsLoading || (!Array.isArray(stats?.monthlyActivity) && ordersLoading);
+
+  /** Recently accessed downloads: the backend's list, else the library sorted by last download. */
+  const recentDownloads = React.useMemo(() => {
+    if (Array.isArray(stats?.recentDownloads)) {
+      return (stats.recentDownloads as RecordItem[]).map((d, i) => ({
+        key: String(d.itemId ?? i),
+        title: String(d.title ?? "Product"),
+        slug: String(d.slug ?? ""),
+        thumbnailUrl: String(d.thumbnailUrl ?? ""),
+        at: d.lastDownloadedAt,
+      }));
+    }
+    return downloads
+      .filter((d) => d.lastDownloadedAt)
+      .sort((a, b) => new Date(String(b.lastDownloadedAt)).getTime() - new Date(String(a.lastDownloadedAt)).getTime())
+      .slice(0, 5)
+      .map((d) => ({ key: d.key, title: d.title, slug: d.slug, thumbnailUrl: "", at: d.lastDownloadedAt }));
+  }, [stats, downloads]);
 
   const orderColumns: ColumnDef<RecordItem>[] = [
     {
@@ -915,16 +958,21 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-          Buyer Dashboard
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Buyer workspace</p>
+        <h1 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
+          {BUYER_TITLES[activeTab] ?? "Buyer Dashboard"}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Manage your live purchases, signed downloads, product reviews, and account profile.
+          {activeTab === "overview"
+            ? `Welcome back${profileName ? `, ${profileName}` : ""}. Your purchases, downloads and reviews at a glance.`
+            : "Manage your purchases, signed downloads, product reviews and account profile."}
         </p>
       </div>
 
+      {activeTab === "overview" && (
+        <div className="space-y-6">
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Total Purchases"
           value={totalPurchases}
@@ -957,8 +1005,18 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
         />
       </div>
 
+          <TrendChart
+            title="Purchase Activity"
+            description="Amount spent on verified purchases, last 12 months"
+            data={activity}
+            series={[{ key: "spent", label: "Amount spent" }]}
+            kind="area"
+            loading={activityLoading}
+            emptyText="No purchases in the last 12 months."
+          />
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
       {/* Recently purchased */}
-      <Card>
+        <Card className="xl:col-span-2">
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Package className="h-4 w-4 text-primary" />
@@ -1025,7 +1083,58 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
         </CardContent>
       </Card>
 
-      <DashboardTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <History className="h-4 w-4 text-primary" />
+                  Recently Accessed Downloads
+                </CardTitle>
+                <CardDescription>Your latest signed downloads.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {statsLoading && downloadsLoading ? (
+                  <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading downloads…
+                  </div>
+                ) : recentDownloads.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">No downloads yet. Files you download will appear here.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {recentDownloads.map((d) => (
+                      <li key={d.key} className="flex items-center gap-3">
+                        {d.thumbnailUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={d.thumbnailUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-border/70 object-cover" />
+                        ) : (
+                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <Download className="h-4 w-4" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          {d.slug ? (
+                            <Link href={`/product/${d.slug}`} className="block truncate text-sm font-medium hover:text-primary">
+                              {d.title}
+                            </Link>
+                          ) : (
+                            <p className="truncate text-sm font-medium">{d.title}</p>
+                          )}
+                          <p className="text-xs text-muted-foreground">Downloaded {formatDate(d.at)}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <Button size="sm" variant="outline" className="mt-4 w-full" onClick={() => setActiveTab("downloads")}>
+                  <Download className="h-3.5 w-3.5" />
+                  Open my library
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
 
       {activeTab === "orders" && (
         <DataTable
@@ -1500,3 +1609,11 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
     </div>
   );
 }
+
+const BUYER_TITLES: Record<string, string> = {
+  overview: "Buyer Dashboard",
+  orders: "My Purchases",
+  downloads: "Downloads",
+  reviews: "My Reviews",
+  profile: "Profile",
+};

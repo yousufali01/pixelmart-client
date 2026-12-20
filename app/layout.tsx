@@ -3,6 +3,7 @@ import { Inter, Sora } from "next/font/google";
 
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { SiteChrome } from "@/components/layout/SiteChrome";
 import { CartProvider } from "@/components/cart/CartProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { ToastProvider } from "@/providers/ToastProvider";
@@ -59,9 +60,13 @@ export default function RootLayout({
           <ToastProvider>
             <CartProvider>
               <div className="flex min-h-screen flex-col">
-                <Navbar />
+                <SiteChrome>
+                  <Navbar />
+                </SiteChrome>
                 <main className="flex-1">{children}</main>
-                <Footer />
+                <SiteChrome>
+                  <Footer />
+                </SiteChrome>
               </div>
             </CartProvider>
           </ToastProvider>

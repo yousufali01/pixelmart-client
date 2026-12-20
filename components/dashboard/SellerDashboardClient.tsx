@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock3,
+  Percent,
+  XCircle,
   BarChart3,
   Coins,
   Loader2,
@@ -26,9 +31,8 @@ import {
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
 import { SellerProductForm, type CategoryOption } from "@/components/dashboard/SellerProductForm";
 import { SELLER_SECTIONS, useDashboardTab } from "@/lib/dashboard-sections";
-import { DashboardTabs, type TabItem } from "@/components/dashboard/DashboardTabs";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
-import { RevenueChart, type ChartPoint } from "@/components/dashboard/RevenueChart";
+import { BarList, TrendChart } from "@/components/dashboard/Charts";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -341,9 +345,14 @@ export function SellerDashboardClient({
   const hasMonthlyActivity = months.some((m) => m.gross > 0 || m.netEarnings > 0);
   // 12 consecutive months: the month name alone is unique and fits under each bar.
   const shortMonth = (m: MonthPoint) => m.label.split(" ")[0];
-  const salesChart: ChartPoint[] = hasMonthlyActivity ? months.map((m) => ({ label: shortMonth(m), value: m.gross })) : [];
-  const earningsChart: ChartPoint[] = hasMonthlyActivity
-    ? months.map((m) => ({ label: shortMonth(m), value: m.netEarnings }))
+  const chartMonths = hasMonthlyActivity
+    ? months.map((m) => ({
+        label: shortMonth(m),
+        fullLabel: m.label,
+        gross: m.gross,
+        netEarnings: m.netEarnings,
+        unitsSold: m.unitsSold,
+      }))
     : [];
 
   /** Best sellers: aggregated by the backend, or the seller's products by recorded sales. */
@@ -579,14 +588,6 @@ export function SellerDashboardClient({
 
   /* ------------------------------------------------------------ tables */
 
-  const tabs: TabItem[] = [
-    { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "products", label: "My Products", icon: Package, badge: totalProducts },
-    { id: "orders", label: "Sales", icon: ShoppingBag, badge: soldOrders.length },
-    { id: "earnings", label: "Earnings", icon: Coins },
-    { id: "reviews", label: "Reviews", icon: MessageSquare, badge: reviewsTotal },
-    { id: "profile", label: "Seller Profile", icon: Store },
-  ];
 
   const productColumns: ColumnDef<RecordItem>[] = [
     {
@@ -902,11 +903,16 @@ export function SellerDashboardClient({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Seller Studio</h1>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Seller workspace</p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
+            {SELLER_TITLES[activeTab] ?? "Seller Dashboard"}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Welcome, {accountName}. Manage your products, approvals, live orders, and 90% earnings.
+            {activeTab === "overview"
+              ? `Welcome back, ${accountName}. Your store's verified sales and 90% earnings.`
+              : "Manage your products, approvals, sales and earnings."}
           </p>
         </div>
         <Button onClick={openCreateModal}>
@@ -915,139 +921,106 @@ export function SellerDashboardClient({
         </Button>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Total Products"
-          value={totalProducts}
-          subtitle={`${statusCounts.approved} approved · ${statusCounts.pending_review} pending · ${statusCounts.rejected} rejected`}
-          icon={Package}
-          tone="navy"
-          loading={statsLoading || productsLoading}
-        />
-        <StatCard
-          title="Verified Sales"
-          value={unitsSold}
-          subtitle={`${formatMoney(grossRevenue)} gross · ${salesOrders} orders`}
-          icon={ShoppingBag}
-          loading={statsLoading || ordersLoading}
-        />
-        <StatCard
-          title="Estimated Earnings"
-          value={formatMoney(netEarnings)}
-          subtitle={`90% after ${formatMoney(platformFees)} platform fee`}
-          icon={Coins}
-          tone="mint"
-          loading={statsLoading || ordersLoading}
-        />
-        <StatCard
-          title="Average Rating"
-          value={reviewsTotal > 0 ? avgRating.toFixed(1) : "—"}
-          subtitle={`${reviewsTotal} published review${reviewsTotal === 1 ? "" : "s"}`}
-          icon={Star}
-          loading={statsLoading || reviewsLoading}
-        />
-      </div>
-
-      <DashboardTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
-
       {activeTab === "overview" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <RevenueChart
-              title="Monthly Sales"
-              description="Gross sales of your products, last 12 months"
-              data={salesChart}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard title="Total Products" value={totalProducts} subtitle={`${statusCounts.draft} drafts · ${statusCounts.archived} archived`} icon={Package} tone="navy" loading={statsLoading || productsLoading} />
+            <StatCard title="Approved Products" value={statusCounts.approved} subtitle="Live in the marketplace" icon={CheckCircle2} tone="mint" loading={statsLoading || productsLoading} />
+            <StatCard title="Pending Review" value={statusCounts.pending_review} subtitle="Awaiting admin approval" icon={Clock3} tone="amber" loading={statsLoading || productsLoading} />
+            <StatCard title="Rejected Products" value={statusCounts.rejected} subtitle="Edit and resubmit to publish" icon={XCircle} tone="rose" loading={statsLoading || productsLoading} />
+            <StatCard title="Total Sales" value={unitsSold} subtitle={`${salesOrders} verified order${salesOrders === 1 ? "" : "s"}`} icon={ShoppingBag} loading={statsLoading || ordersLoading} />
+            <StatCard title="Gross Sales" value={formatMoney(grossRevenue)} subtitle="Stripe-verified, net of refunds" icon={Receipt} tone="sky" loading={statsLoading || ordersLoading} />
+            <StatCard title="Platform Commission" value={formatMoney(platformFees)} subtitle={`${Math.round(PLATFORM_FEE_RATE * 100)}% PixelMart fee`} icon={Percent} tone="navy" loading={statsLoading || ordersLoading} />
+            <StatCard title="Estimated Net Earnings" value={formatMoney(netEarnings)} subtitle={`Your ${Math.round((1 - PLATFORM_FEE_RATE) * 100)}% share`} icon={Coins} tone="mint" loading={statsLoading || ordersLoading} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <TrendChart
+              className="xl:col-span-2"
+              title="Monthly Sales & Earnings"
+              description="Gross sales and your net earnings, last 12 months"
+              data={chartMonths}
+              series={[
+                { key: "gross", label: "Gross sales" },
+                { key: "netEarnings", label: "Net earnings" },
+              ]}
+              kind="area"
               loading={monthsLoading}
+              emptyText="No verified sales in the last 12 months."
             />
-            <RevenueChart
-              title="Monthly Earnings"
-              description="Your 90% share after the platform fee"
-              data={earningsChart}
+            <TrendChart
+              title="Units Sold"
+              description="Verified units per month"
+              data={chartMonths}
+              series={[{ key: "unitsSold", label: "Units sold" }]}
+              kind="bar"
+              valueType="number"
               loading={monthsLoading}
+              emptyText="No units sold yet."
             />
           </div>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <TrendingUp className="h-4 w-4 text-primary" />
-                  Best-Selling Products
-                </CardTitle>
-                <CardDescription>Ranked by your verified sales</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {statsLoading ? (
-                  <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Loading…
-                  </div>
-                ) : bestSellers.length === 0 ? (
-                  <p className="py-4 text-sm text-muted-foreground">No sales yet.</p>
-                ) : (
-                  <ol className="divide-y divide-border">
-                    {bestSellers.map((p, idx) => (
-                      <li key={p.id || idx} className="flex items-center justify-between gap-3 py-2.5">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                            {idx + 1}
-                          </span>
-                          {p.slug ? (
-                            <Link href={`/product/${p.slug}`} className="truncate font-medium hover:text-primary">
-                              {p.title}
-                            </Link>
-                          ) : (
-                            <span className="truncate font-medium">{p.title}</span>
-                          )}
-                        </div>
-                        <div className="shrink-0 text-right text-xs">
-                          <p className="font-semibold">
-                            {p.unitsSold} sold · {formatMoney(p.gross)}
-                          </p>
-                          <p className="text-mint">{formatMoney(p.net)} net</p>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Receipt className="h-4 w-4 text-primary" />
-                  Approval Pipeline
-                </CardTitle>
-                <CardDescription>{totalProducts} products by status</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-2 text-sm">
-                {(["approved", "pending_review", "rejected", "draft", "archived"] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => {
-                      setProductFilter(s);
-                      setActiveTab("products");
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left transition hover:bg-muted"
-                  >
-                    <StatusBadge status={s} />
-                    <span className="font-semibold">{statusCounts[s]}</span>
-                  </button>
-                ))}
-                <Button
-                  variant="outline"
-                  className="w-full"
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <BarList
+              title="Best-Selling Products"
+              description="Ranked by verified units sold"
+              items={bestSellers.map((p, idx) => ({
+                key: p.id || String(idx),
+                label: p.title,
+                value: p.unitsSold,
+                meta: `${formatMoney(p.gross)} gross · ${formatMoney(p.net)} net`,
+                href: p.slug ? `/product/${p.slug}` : undefined,
+              }))}
+              loading={statsLoading}
+              limit={5}
+              emptyText="No sales yet. Your best sellers will appear here."
+            />
+            <div className="min-w-0 xl:col-span-2">
+              <DataTable
+                title="Recent Sales"
+                description="Your latest verified orders"
+                columns={orderColumns.filter((c) => ["product", "buyer", "amount", "net", "date"].includes(c.key))}
+                data={soldOrders.slice(0, 6)}
+                rowKey={(row, idx) => getId(row) || String(idx)}
+                loading={ordersLoading}
+                error={ordersError}
+                onRetry={loadOrders}
+                emptyTitle="No sales yet"
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => setActiveTab("orders")}>
+                    View all
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                }
+              />
+            </div>
+          </div>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Receipt className="h-4 w-4 text-primary" />
+                Approval Pipeline
+              </CardTitle>
+              <CardDescription>{totalProducts} products by status</CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
+              {(["approved", "pending_review", "rejected", "draft", "archived"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
                   onClick={() => {
-                    setProductFilter("all");
+                    setProductFilter(s);
                     setActiveTab("products");
                   }}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-transparent bg-muted/50 px-4 py-3 text-left transition hover:border-primary/20 hover:bg-primary/5"
                 >
-                  Manage All Products
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
+                  <StatusBadge status={s} />
+                  <span className="font-display text-lg font-semibold">{statusCounts[s]}</span>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -1478,3 +1451,12 @@ export function SellerDashboardClient({
     </div>
   );
 }
+
+const SELLER_TITLES: Record<string, string> = {
+  overview: "Seller Dashboard",
+  products: "My Products",
+  orders: "Sales",
+  earnings: "Earnings",
+  reviews: "Reviews",
+  profile: "Store Profile",
+};

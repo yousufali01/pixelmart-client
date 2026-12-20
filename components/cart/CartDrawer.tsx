@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sheet";
 import { getCartItemMaxQuantity, useCart } from "@/lib/cart";
 import { formatPrice } from "@/lib/format";
+import { BUYER_ONLY_MESSAGE, usePurchaseAccess } from "@/lib/purchase-access";
 
 interface CartDrawerProps {
   open: boolean;
@@ -23,6 +24,7 @@ interface CartDrawerProps {
 
 export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
   const { items, total, count, updateQuantity, removeItem } = useCart();
+  const { canPurchase } = usePurchaseAccess();
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
   const hasStockIssue = items.some(
     (item) => item.stock !== undefined && item.stock !== null && item.stock <= 0
@@ -153,14 +155,16 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
                 Final amount and taxes are confirmed at checkout.
               </p>
 
-              {hasStockIssue ? (
+              {hasStockIssue || !canPurchase ? (
                 <>
                   <Button type="button" size="lg" className="mt-4 w-full" disabled>
                     Checkout
                     <ArrowRight className="h-4 w-4" />
                   </Button>
                   <p role="alert" className="mt-2 text-xs text-destructive">
-                    Some items are out of stock. Remove them to continue.
+                    {canPurchase
+                      ? "Some items are out of stock. Remove them to continue."
+                      : BUYER_ONLY_MESSAGE}
                   </p>
                 </>
               ) : (

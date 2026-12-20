@@ -4,8 +4,12 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Archive,
+  ArrowRight,
+  Clock3,
+  Package,
+  Receipt,
+  UserRound,
   Ban,
-  BarChart3,
   Check,
   CheckSquare,
   CreditCard,
@@ -25,9 +29,8 @@ import {
 } from "lucide-react";
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
-import { DashboardTabs, type TabItem } from "@/components/dashboard/DashboardTabs";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
-import { RevenueChart, type ChartPoint } from "@/components/dashboard/RevenueChart";
+import { BarList, TrendChart } from "@/components/dashboard/Charts";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -214,13 +217,17 @@ export function AdminDashboardClient({
 
   /* ------------------------------------------------------------ loaders */
 
+  const [overviewError, setOverviewError] = React.useState<string | null>(null);
+
   const loadOverview = React.useCallback(async () => {
     setOverviewLoading(true);
     try {
       const res = await apiRequest<RecordItem>("/dashboard/admin");
       setOverview(res.data ?? null);
-    } catch {
+      setOverviewError(null);
+    } catch (err) {
       setOverview(null);
+      setOverviewError(errText(err, "Failed to load platform analytics."));
     } finally {
       setOverviewLoading(false);
     }
@@ -691,13 +698,15 @@ export function AdminDashboardClient({
     if (Array.isArray(ov.monthly)) {
       return (ov.monthly as RecordItem[]).map((m) => ({
         label: monthLabel(String(m.month ?? "")).split(" ")[0],
+        fullLabel: monthLabel(String(m.month ?? "")),
+        newUsers: Number(m.newUsers ?? 0),
         gmv: Number(m.gmv ?? 0),
         commission: Number(m.commission ?? m.platformCommission ?? 0),
         orders: Number(m.orders ?? 0),
       }));
     }
     if (ordersUnavailable || orders.length === 0) return null;
-    const months = emptyMonths(12).map((m) => ({ key: m.month, label: m.label.split(" ")[0], gmv: 0, commission: 0, orders: 0 }));
+    const months = emptyMonths(12).map((m) => ({ key: m.month, label: m.label.split(" ")[0], fullLabel: m.label, newUsers: 0, gmv: 0, commission: 0, orders: 0 }));
     const byKey = new Map(months.map((m) => [m.key, m]));
     for (const o of orders) {
       if (!["paid", "fulfilled", "partially_refunded"].includes(lowerStatus(o.status))) continue;
@@ -713,11 +722,9 @@ export function AdminDashboardClient({
     return months;
   }, [ov.monthly, orders, ordersUnavailable]);
   const monthlyLoading = overviewLoading || (!Array.isArray(ov.monthly) && ordersLoading);
-  const hasMonthly = Boolean(monthly?.some((m) => m.gmv > 0));
-  const gmvChart: ChartPoint[] = hasMonthly ? monthly!.map((m) => ({ label: m.label, value: m.gmv })) : [];
-  const commissionChart: ChartPoint[] = hasMonthly
-    ? monthly!.map((m) => ({ label: m.label, value: m.commission }))
-    : [];
+  const monthlyRows = monthly ?? [];
+  const categoryRows = Array.isArray(ov.categoryDistribution) ? (ov.categoryDistribution as RecordItem[]) : [];
+  const recentOrders = orders.slice(0, 6);
 
   const topSellers = Array.isArray(ov.topSellers) ? (ov.topSellers as RecordItem[]) : [];
 
@@ -726,16 +733,6 @@ export function AdminDashboardClient({
     commission?.percent ?? ovCommission.percent ?? (commission?.rate != null ? Number(commission.rate) * 100 : FIXED_COMMISSION_PERCENT)
   );
 
-  const tabs: TabItem[] = [
-    { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "users", label: "Users", icon: Users, badge: totalUsers || users.length },
-    { id: "sellers", label: "Seller Apps", icon: Store, badge: pendingAppCount },
-    { id: "products", label: "Product Approvals", icon: CheckSquare, badge: pendingProducts },
-    { id: "orders", label: "Orders", icon: ShoppingBag, badge: totalOrders || orders.length },
-    { id: "payments", label: "Payments", icon: CreditCard, badge: paymentsNeedingReview || undefined },
-    { id: "commission", label: "Commission", icon: Percent },
-    { id: "reviews", label: "Review Moderation", icon: MessageSquareWarning, badge: hiddenReviews || undefined },
-  ];
 
   /* ------------------------------------------------------------ columns */
 
@@ -1295,69 +1292,72 @@ export function AdminDashboardClient({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Admin Console</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Signed in as {adminName}. Platform-wide moderation, approvals, payments, and commission controls.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Admin workspace</p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">
+            {ADMIN_TITLES[activeTab] ?? "Admin Dashboard"}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {activeTab === "overview"
+              ? `Welcome back, ${adminName}. Live platform figures from verified orders and payments.`
+              : "Platform-wide moderation, approvals, payments and commission controls."}
+          </p>
+        </div>
       </div>
-
-      {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Platform GMV"
-          value={formatMoney(gmv)}
-          subtitle={`${formatMoney(platformCommission)} commission (${commissionPercent}%)`}
-          icon={CreditCard}
-          tone="mint"
-          loading={overviewLoading}
-        />
-        <StatCard
-          title="Total Users"
-          value={String(totalUsers)}
-          subtitle={`${byRole.buyer ?? 0} buyers · ${byRole.seller ?? 0} sellers · ${byRole.admin ?? 0} admins`}
-          icon={Users}
-          loading={overviewLoading}
-        />
-        <StatCard
-          title="Total Products"
-          value={String(totalProducts)}
-          subtitle={`${pendingProducts} awaiting review`}
-          icon={CheckSquare}
-          tone="navy"
-          loading={overviewLoading}
-        />
-        <StatCard
-          title="Total Orders"
-          value={String(totalOrders)}
-          subtitle={`${paidOrders} paid · ${Number(ordersByStatus.refunded ?? 0)} refunded`}
-          icon={ShoppingBag}
-          loading={overviewLoading}
-        />
-      </div>
-
-      <DashboardTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
       {activeTab === "overview" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2">
-              <RevenueChart
-                title="Monthly GMV"
-                description="Paid order volume net of refunds, last 12 months"
-                data={gmvChart}
-                loading={monthlyLoading}
-              />
-            </div>
+          {overviewError && (
             <Card>
-              <CardHeader>
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
+                <span className="flex items-center gap-2 text-destructive">
+                  <AlertNote />
+                  {overviewError}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => void loadOverview()}>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard title="Total Users" value={totalUsers.toLocaleString("en-US")} subtitle={`${Number(byRole.admin ?? 0)} admin accounts`} icon={Users} loading={overviewLoading} />
+            <StatCard title="Total Buyers" value={Number(byRole.buyer ?? 0).toLocaleString("en-US")} subtitle="Accounts that can purchase" icon={UserRound} tone="sky" loading={overviewLoading} />
+            <StatCard title="Total Sellers" value={Number(byRole.seller ?? 0).toLocaleString("en-US")} subtitle={`${pendingAppCount} applications pending`} icon={Store} tone="mint" loading={overviewLoading} />
+            <StatCard title="Total Products" value={totalProducts.toLocaleString("en-US")} subtitle={`${Number((ovProducts.byStatus as RecordItem | undefined)?.approved ?? 0)} approved`} icon={Package} tone="navy" loading={overviewLoading} />
+            <StatCard title="Pending Approvals" value={pendingProducts.toLocaleString("en-US")} subtitle="Products awaiting review" icon={Clock3} tone="amber" loading={overviewLoading} />
+            <StatCard title="Total Orders" value={totalOrders.toLocaleString("en-US")} subtitle={`${paidOrders} paid · ${Number(ordersByStatus.refunded ?? 0)} refunded`} icon={Receipt} loading={overviewLoading} />
+            <StatCard title="Verified Gross Revenue" value={formatMoney(gmv)} subtitle="Stripe-verified sales, net of refunds" icon={CreditCard} tone="mint" loading={overviewLoading} />
+            <StatCard title="Platform Commission" value={formatMoney(platformCommission)} subtitle={`${commissionPercent}% of verified sales`} icon={Percent} tone="violet" loading={overviewLoading} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <TrendChart
+              className="xl:col-span-2"
+              title="Monthly Revenue"
+              description="Verified gross sales and platform commission, last 12 months"
+              data={monthlyRows}
+              series={[
+                { key: "gmv", label: "Gross revenue" },
+                { key: "commission", label: "Commission" },
+              ]}
+              kind="area"
+              loading={monthlyLoading}
+              error={overviewError && !monthly ? overviewError : null}
+              emptyText="No verified sales in the last 12 months."
+            />
+            <Card>
+              <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <ShieldCheck className="h-4 w-4 text-primary" />
                   Moderation Queues
                 </CardTitle>
                 <CardDescription>Items awaiting admin action</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3 text-sm">
+              <CardContent className="space-y-2 text-sm">
                 {(
                   [
                     ["Seller Applications", pendingAppCount, "sellers"],
@@ -1376,52 +1376,91 @@ export function AdminDashboardClient({
                       if (tab === "products") setProductFilter("pending_review");
                       setActiveTab(tab);
                     }}
-                    className="flex w-full items-center justify-between rounded-xl bg-muted/50 px-4 py-2.5 text-left hover:bg-muted"
+                    className="group flex w-full items-center justify-between rounded-xl border border-transparent bg-muted/50 px-4 py-3 text-left transition-colors hover:border-primary/20 hover:bg-primary/5"
                   >
                     <span>{text}</span>
-                    <span className="font-semibold">{overviewLoading ? "…" : count}</span>
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`min-w-7 rounded-full px-2 py-0.5 text-center text-xs font-bold ${
+                          !overviewLoading && Number(count) > 0 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {overviewLoading ? "…" : count}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                    </span>
                   </button>
                 ))}
               </CardContent>
             </Card>
           </div>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2">
-              <RevenueChart
-                title="Monthly Commission"
-                description={`PixelMart's ${commissionPercent}% platform fee`}
-                data={commissionChart}
-                loading={monthlyLoading}
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <TrendChart
+              className="xl:col-span-2"
+              title="Orders & Registrations"
+              description="Verified orders and new user sign-ups per month"
+              data={monthlyRows}
+              series={[
+                { key: "orders", label: "Orders" },
+                { key: "newUsers", label: "New users" },
+              ]}
+              kind="bar"
+              valueType="number"
+              loading={monthlyLoading}
+              emptyText="No orders or registrations in the last 12 months."
+            />
+            <BarList
+              title="Category Distribution"
+              description="Approved products per category"
+              items={categoryRows.map((c) => ({
+                key: String(c.category),
+                label: String(c.name ?? c.category),
+                value: Number(c.approvedProducts ?? 0),
+                meta: `${Number(c.unitsSold ?? 0)} sold · ${formatMoney(c.revenue ?? 0)} revenue`,
+                href: `/categories/${String(c.category)}`,
+              }))}
+              loading={overviewLoading}
+              limit={7}
+              emptyText="No categories yet."
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <div className="min-w-0 xl:col-span-2">
+              <DataTable
+                title="Recent Orders"
+                description="Latest marketplace orders"
+                columns={orderColumns.filter((c) => ["id", "buyer", "items", "amount", "status"].includes(c.key))}
+                data={recentOrders}
+                rowKey={(row, idx) => getId(row) || String(idx)}
+                loading={ordersLoading}
+                error={ordersError}
+                onRetry={loadOrders}
+                emptyTitle="No orders yet"
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => setActiveTab("orders")}>
+                    View all
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                }
               />
             </div>
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Store className="h-4 w-4 text-primary" />
-                  Top Sellers
-                </CardTitle>
-                <CardDescription>By net sales</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {overviewLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                ) : topSellers.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No sales yet.</p>
-                ) : (
-                  <ol className="space-y-2 text-sm">
-                    {topSellers.slice(0, 5).map((s, idx) => (
-                      <li key={String(s.sellerId ?? s.id ?? idx)} className="flex items-center justify-between gap-2">
-                        <span className="truncate">
-                          <span className="mr-2 text-xs text-muted-foreground">{idx + 1}.</span>
-                          {String(s.shopName ?? s.name ?? s.email ?? "Seller")}
-                        </span>
-                        <span className="shrink-0 font-semibold">{formatMoney(s.gross ?? s.gmv ?? s.revenue ?? 0)}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </CardContent>
-            </Card>
+            <BarList
+              title="Top Sellers"
+              description="By verified gross sales"
+              items={topSellers.map((s, idx) => ({
+                key: String(s.sellerId ?? s.id ?? idx),
+                label: String(s.shopName ?? s.name ?? "Seller"),
+                value: Number(s.gross ?? s.gmv ?? s.revenue ?? 0),
+                meta: `${Number(s.unitsSold ?? 0)} units sold`,
+                href: s.sellerId ? `/sellers/${String(s.sellerId)}` : undefined,
+              }))}
+              valueType="currency"
+              loading={overviewLoading}
+              limit={5}
+              emptyText="No verified sales yet."
+            />
           </div>
         </div>
       )}
@@ -2075,6 +2114,17 @@ export function AdminDashboardClient({
     </div>
   );
 }
+
+const ADMIN_TITLES: Record<string, string> = {
+  overview: "Admin Dashboard",
+  users: "Users & Roles",
+  sellers: "Seller Applications",
+  products: "Product Moderation",
+  orders: "Orders",
+  payments: "Payments",
+  commission: "Commission",
+  reviews: "Review Moderation",
+};
 
 function AlertNote() {
   return <ShieldCheck className="h-5 w-5 shrink-0 text-primary" aria-hidden />;
