@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Product" };
 
 export default async function SellerAddProductPage() {
-  const session = await requireRole(["SELLER", "ADMIN"], "/dashboard/seller/products/add");
+  const session = await requireRole(["SELLER"], "/dashboard/seller/products/add");
   return (
     <SellerDashboardClient
       initialTab="products"

@@ -14,6 +14,8 @@ const TITLES: Record<string, string> = {
   downloads: "My Downloads",
   reviews: "My Reviews",
   profile: "Profile",
+  notifications: "Notifications",
+  settings: "Settings",
 };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -26,7 +28,7 @@ export default async function BuyerSectionPage({ params }: Params) {
   const tab = sectionTab(BUYER_SECTIONS, section);
   if (!tab) notFound();
 
-  const session = await requireRole(["BUYER", "SELLER", "ADMIN"], `/dashboard/buyer/${section}`);
+  const session = await requireRole(["BUYER"], `/dashboard/buyer/${section}`);
   return (
     <BuyerDashboardClient
       initialTab={tab}

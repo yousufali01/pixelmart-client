@@ -23,7 +23,9 @@ import {
 } from "lucide-react";
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
+import { AccountSettings } from "@/components/dashboard/AccountSettings";
 import { TrendChart } from "@/components/dashboard/Charts";
+import { NotificationsPanel } from "@/components/dashboard/Notifications";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
@@ -318,6 +320,12 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
   ).size;
   const downloadableProducts =
     stats?.downloadableProductsCount != null ? Number(stats.downloadableProductsCount) : libraryDownloadable;
+
+  // Signed downloads used so far: the server's count, else the library's per-item counters.
+  const totalDownloads =
+    stats?.totalDownloads != null
+      ? Number(stats.totalDownloads)
+      : downloads.reduce((sum, d) => sum + Number(d.usedCount ?? 0), 0);
 
   const purchases = React.useMemo(() => purchasesOf(orders), [orders]);
   const recentPurchases = React.useMemo(
@@ -989,12 +997,12 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
           loading={statsLoading || ordersLoading}
         />
         <StatCard
-          title="Downloadable Products"
-          value={downloadableProducts}
-          subtitle="Ready in your library"
+          title="Total Downloads"
+          value={totalDownloads}
+          subtitle={`${downloadableProducts} product${downloadableProducts === 1 ? "" : "s"} ready in your library`}
           icon={Download}
           tone="navy"
-          loading={downloadsLoading}
+          loading={statsLoading && downloadsLoading}
         />
         <StatCard
           title="My Reviews"
@@ -1005,7 +1013,9 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
         />
       </div>
 
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <TrendChart
+            className="xl:col-span-2"
             title="Purchase Activity"
             description="Amount spent on verified purchases, last 12 months"
             data={activity}
@@ -1014,6 +1024,35 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
             loading={activityLoading}
             emptyText="No purchases in the last 12 months."
           />
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <History className="h-4 w-4 text-primary" />
+                  Account Activity
+                </CardTitle>
+                <CardDescription>Your account at a glance.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <dl className="divide-y divide-border text-sm">
+                  {(
+                    [
+                      ["Member since", profileMeta ? formatDate(profileMeta.createdAt) : "…"],
+                      ["Email verified", profileMeta ? (profileMeta.emailVerified ? "Yes" : "No") : "…"],
+                      ["Orders placed", ordersLoading ? "…" : String(totalOrdersPlaced)],
+                      ["Awaiting payment", ordersLoading ? "…" : String(orders.filter((o) => statusOf(o) === "pending").length)],
+                      ["Last purchase", ordersLoading ? "…" : paidOrders[0] ? formatDate(paidOrders[0].paidAt ?? paidOrders[0].createdAt) : "—"],
+                      ["Last download", recentDownloads[0] ? formatDate(recentDownloads[0].at) : "—"],
+                    ] as const
+                  ).map(([k, v]) => (
+                    <div key={k} className="flex items-center justify-between gap-3 py-2.5">
+                      <dt className="text-muted-foreground">{k}</dt>
+                      <dd className="font-medium">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+            </Card>
+          </div>
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
       {/* Recently purchased */}
         <Card className="xl:col-span-2">
@@ -1087,7 +1126,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <History className="h-4 w-4 text-primary" />
-                  Recently Accessed Downloads
+                  Download History
                 </CardTitle>
                 <CardDescription>Your latest signed downloads.</CardDescription>
               </CardHeader>
@@ -1132,8 +1171,71 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
               </CardContent>
             </Card>
           </div>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <div className="min-w-0 xl:col-span-2">
+              <DataTable
+                title="Recent Orders"
+                description="Your latest orders and their payment status"
+                columns={orderColumns.filter((c) => ["id", "amount", "status", "date"].includes(c.key))}
+                data={orders.slice(0, 5)}
+                rowKey={(row, idx) => getId(row) || String(idx)}
+                loading={ordersLoading}
+                error={ordersError}
+                onRetry={loadOrders}
+                emptyTitle="No orders yet"
+                emptyDescription="Products you buy will appear here."
+              />
+            </div>
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Star className="h-4 w-4 text-primary" />
+                  Recent Reviews
+                </CardTitle>
+                <CardDescription>Feedback you&apos;ve left on purchases.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {reviewsLoading ? (
+                  <div className="space-y-3">
+                    {[1, 2].map((i) => (
+                      <div key={i} className="h-14 animate-pulse rounded-xl bg-muted" />
+                    ))}
+                  </div>
+                ) : reviewsError ? (
+                  <p className="text-sm text-destructive">{reviewsError}</p>
+                ) : reviews.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">You haven&apos;t reviewed anything yet.</p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {reviews.slice(0, 3).map((r, idx) => {
+                      const prod = r.product as RecordItem | undefined;
+                      const rating = Math.max(0, Math.min(5, Number(r.rating ?? 0)));
+                      return (
+                        <li key={getId(r) || idx} className="py-3 first:pt-0 last:pb-0">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="truncate text-sm font-medium">{String(prod?.title ?? "Product")}</p>
+                            <span className="shrink-0 text-xs font-semibold text-amber-500" aria-label={`${rating} out of 5 stars`}>
+                              {"★".repeat(rating)}
+                              <span className="text-muted-foreground/40">{"★".repeat(5 - rating)}</span>
+                            </span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{String(r.comment ?? r.title ?? "")}</p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <Button size="sm" variant="outline" className="mt-4 w-full" onClick={() => setActiveTab("reviews")}>
+                  All my reviews
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
+
+      {activeTab === "notifications" && <NotificationsPanel role="BUYER" />}
+      {activeTab === "settings" && <AccountSettings mode="settings" />}
 
 
       {activeTab === "orders" && (
@@ -1616,6 +1718,8 @@ const BUYER_TITLES: Record<string, string> = {
   downloads: "Downloads",
   reviews: "My Reviews",
   profile: "Profile",
+  notifications: "Notifications",
+  settings: "Settings",
 };
 
 /** Order numbers show in full; a raw 24-hex database id is shortened to its last 8. */

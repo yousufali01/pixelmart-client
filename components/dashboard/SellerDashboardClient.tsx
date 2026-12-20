@@ -32,7 +32,9 @@ import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
 import { SellerProductForm, type CategoryOption } from "@/components/dashboard/SellerProductForm";
 import { SELLER_SECTIONS, useDashboardTab } from "@/lib/dashboard-sections";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
-import { BarList, TrendChart } from "@/components/dashboard/Charts";
+import { AccountSettings } from "@/components/dashboard/AccountSettings";
+import { BarList, TrendChart, lastMonthTrend } from "@/components/dashboard/Charts";
+import { NotificationsPanel } from "@/components/dashboard/Notifications";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -120,6 +122,8 @@ export function SellerDashboardClient({
   const { toast } = useToast();
   const router = useRouter();
   const [activeTab, setActiveTab] = useDashboardTab("/dashboard/seller", SELLER_SECTIONS, "overview", initialTab);
+  /** "Product Status" is the products view with the approval pipeline on top. */
+  const view = activeTab === "status" ? "products" : activeTab;
 
   // Aggregated stats (GET /dashboard/seller)
   const [stats, setStats] = React.useState<RecordItem | null>(null);
@@ -384,6 +388,28 @@ export function SellerDashboardClient({
       .sort((a, b) => b.unitsSold - a.unitsSold || b.gross - a.gross)
       .slice(0, 5);
   }, [stats, products]);
+
+  const ratingsByProduct = React.useMemo(() => {
+    const groups = new Map<string, { label: string; sum: number; count: number; slug: string }>();
+    for (const r of reviews) {
+      const prod = r.product as RecordItem | undefined;
+      const id = String(r.productId ?? prod?.id ?? prod?._id ?? "");
+      if (!id) continue;
+      const g = groups.get(id) ?? { label: String(prod?.title ?? "Product"), sum: 0, count: 0, slug: String(prod?.slug ?? "") };
+      g.sum += Number(r.rating ?? 0);
+      g.count += 1;
+      groups.set(id, g);
+    }
+    return [...groups.entries()]
+      .map(([id, g]) => ({
+        key: id,
+        label: g.label,
+        value: Math.round((g.sum / g.count) * 10) / 10,
+        meta: `${g.count} review${g.count === 1 ? "" : "s"}`,
+        href: g.slug ? `/product/${g.slug}` : undefined,
+      }))
+      .sort((a, b) => b.value - a.value);
+  }, [reviews]);
 
   const visibleProducts = React.useMemo(
     () => (productFilter === "all" ? products : products.filter((p) => normalizeStatus(p.status) === productFilter)),
@@ -929,9 +955,9 @@ export function SellerDashboardClient({
             <StatCard title="Pending Review" value={statusCounts.pending_review} subtitle="Awaiting admin approval" icon={Clock3} tone="amber" loading={statsLoading || productsLoading} />
             <StatCard title="Rejected Products" value={statusCounts.rejected} subtitle="Edit and resubmit to publish" icon={XCircle} tone="rose" loading={statsLoading || productsLoading} />
             <StatCard title="Total Sales" value={unitsSold} subtitle={`${salesOrders} verified order${salesOrders === 1 ? "" : "s"}`} icon={ShoppingBag} loading={statsLoading || ordersLoading} />
-            <StatCard title="Gross Sales" value={formatMoney(grossRevenue)} subtitle="Stripe-verified, net of refunds" icon={Receipt} tone="sky" loading={statsLoading || ordersLoading} />
+            <StatCard title="Gross Sales" value={formatMoney(grossRevenue)} subtitle="Stripe-verified, net of refunds" icon={Receipt} tone="sky" loading={statsLoading || ordersLoading} trend={lastMonthTrend(months.map((m) => m.gross))} trendLabel="last month vs prior" />
             <StatCard title="Platform Commission" value={formatMoney(platformFees)} subtitle={`${Math.round(PLATFORM_FEE_RATE * 100)}% PixelMart fee`} icon={Percent} tone="navy" loading={statsLoading || ordersLoading} />
-            <StatCard title="Estimated Net Earnings" value={formatMoney(netEarnings)} subtitle={`Your ${Math.round((1 - PLATFORM_FEE_RATE) * 100)}% share`} icon={Coins} tone="mint" loading={statsLoading || ordersLoading} />
+            <StatCard title="Estimated Net Earnings" value={formatMoney(netEarnings)} subtitle={`Your ${Math.round((1 - PLATFORM_FEE_RATE) * 100)}% share`} icon={Coins} tone="mint" loading={statsLoading || ordersLoading} trend={lastMonthTrend(months.map((m) => m.netEarnings))} trendLabel="last month vs prior" />
           </div>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
@@ -960,7 +986,7 @@ export function SellerDashboardClient({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <BarList
               title="Best-Selling Products"
               description="Ranked by verified units sold"
@@ -975,7 +1001,26 @@ export function SellerDashboardClient({
               limit={5}
               emptyText="No sales yet. Your best sellers will appear here."
             />
-            <div className="min-w-0 xl:col-span-2">
+            <BarList
+              title="Product Performance"
+              description="Verified gross sales per product"
+              items={[...bestSellers]
+                .sort((a, b) => b.gross - a.gross)
+                .map((p, idx) => ({
+                  key: p.id || String(idx),
+                  label: p.title,
+                  value: p.gross,
+                  meta: `${p.unitsSold} sold · ${formatMoney(p.net)} net`,
+                  href: p.slug ? `/product/${p.slug}` : undefined,
+                }))}
+              valueType="currency"
+              loading={statsLoading}
+              limit={5}
+              emptyText="No verified sales yet."
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="min-w-0">
               <DataTable
                 title="Recent Sales"
                 description="Your latest verified orders"
@@ -994,6 +1039,101 @@ export function SellerDashboardClient({
                 }
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <Card className="xl:col-span-2">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Star className="h-4 w-4 text-primary" />
+                  Recent Customer Reviews
+                </CardTitle>
+                <CardDescription>
+                  {reviewsTotal} review{reviewsTotal === 1 ? "" : "s"}
+                  {reviewsTotal > 0 ? ` · ${avgRating.toFixed(1)} average` : ""}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {reviewsLoading ? (
+                  <div className="space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-14 animate-pulse rounded-xl bg-muted" />
+                    ))}
+                  </div>
+                ) : reviewsError ? (
+                  <div className="space-y-2 text-sm text-destructive">
+                    <p>{reviewsError}</p>
+                    <Button size="sm" variant="outline" onClick={() => void loadReviews()}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : reviews.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">No reviews yet. Buyers can review products after a verified purchase.</p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {reviews.slice(0, 4).map((r, idx) => {
+                      const prod = r.product as RecordItem | undefined;
+                      const rating = Math.max(0, Math.min(5, Number(r.rating ?? 0)));
+                      return (
+                        <li key={getId(r) || idx} className="py-3 first:pt-0 last:pb-0">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="truncate text-sm font-medium">{String(prod?.title ?? "Product")}</p>
+                            <span className="shrink-0 text-xs font-semibold text-amber-500" aria-label={`${rating} out of 5 stars`}>
+                              {"★".repeat(rating)}
+                              <span className="text-muted-foreground/40">{"★".repeat(5 - rating)}</span>
+                            </span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{String(r.comment ?? r.title ?? "")}</p>
+                          <p className="mt-1 text-[11px] text-muted-foreground/80">
+                            {String((r.buyer as RecordItem | undefined)?.name ?? "Verified buyer")} · {formatDate(r.createdAt)}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <Button size="sm" variant="outline" className="mt-4" onClick={() => setActiveTab("reviews")}>
+                  All reviews
+                </Button>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Coins className="h-4 w-4 text-primary" />
+                  Earnings Summary
+                </CardTitle>
+                <CardDescription>Verified sales after the {Math.round(PLATFORM_FEE_RATE * 100)}% platform commission</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                {(
+                  [
+                    ["Gross sales", formatMoney(grossRevenue), ""],
+                    [`Platform commission (${Math.round(PLATFORM_FEE_RATE * 100)}%)`, `− ${formatMoney(platformFees)}`, "text-muted-foreground"],
+                  ] as const
+                ).map(([k, v, cls]) => (
+                  <div key={k} className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">{k}</span>
+                    <span className={`font-semibold tabular-nums ${cls}`}>{statsLoading ? "…" : v}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <span className="font-medium">Net earnings ({Math.round((1 - PLATFORM_FEE_RATE) * 100)}%)</span>
+                  <span className="font-display text-lg font-bold tabular-nums text-[hsl(var(--mint-strong))]">
+                    {statsLoading ? "…" : formatMoney(netEarnings)}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <div
+                    className="h-full rounded-full bg-[#178264] dark:bg-[#18B88A]"
+                    style={{ width: grossRevenue > 0 ? `${Math.round((netEarnings / grossRevenue) * 100)}%` : "0%" }}
+                  />
+                </div>
+                <Button size="sm" variant="outline" className="w-full" onClick={() => setActiveTab("earnings")}>
+                  Earnings details
+                </Button>
+              </CardContent>
+            </Card>
           </div>
 
           <Card>
@@ -1024,7 +1164,92 @@ export function SellerDashboardClient({
         </div>
       )}
 
-      {activeTab === "products" && rejectedProducts.length > 0 && (
+      {activeTab === "status" && (
+        <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Receipt className="h-4 w-4 text-primary" />
+                Approval Pipeline
+              </CardTitle>
+              <CardDescription>{totalProducts} products by status</CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
+              {(["approved", "pending_review", "rejected", "draft", "archived"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    setProductFilter(s);
+                    setActiveTab("products");
+                  }}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-transparent bg-muted/50 px-4 py-3 text-left transition hover:border-primary/20 hover:bg-primary/5"
+                >
+                  <StatusBadge status={s} />
+                  <span className="font-display text-lg font-semibold">{statusCounts[s]}</span>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
+      )}
+
+      {activeTab === "analytics" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <TrendChart
+              title="Orders per Month"
+              description="Verified orders containing your products"
+              data={months.map((m) => ({ label: shortMonth(m), fullLabel: m.label, orders: m.orders }))}
+              series={[{ key: "orders", label: "Orders" }]}
+              kind="bar"
+              valueType="number"
+              loading={monthsLoading}
+              emptyText="No verified orders in the last 12 months."
+            />
+            <TrendChart
+              title="Platform Commission"
+              description={`The ${Math.round(PLATFORM_FEE_RATE * 100)}% fee on your verified sales`}
+              data={months.map((m) => ({ label: shortMonth(m), fullLabel: m.label, platformFee: m.platformFee }))}
+              series={[{ key: "platformFee", label: "Commission" }]}
+              kind="bar"
+              loading={monthsLoading}
+              emptyText="No commission charged yet."
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <BarList
+              title="Product Performance"
+              description="Verified gross sales per product"
+              items={[...bestSellers]
+                .sort((a, b) => b.gross - a.gross)
+                .map((p, idx) => ({
+                  key: p.id || String(idx),
+                  label: p.title,
+                  value: p.gross,
+                  meta: `${p.unitsSold} sold · ${formatMoney(p.net)} net`,
+                  href: p.slug ? `/product/${p.slug}` : undefined,
+                }))}
+              valueType="currency"
+              loading={statsLoading}
+              limit={10}
+              emptyText="No verified sales yet."
+            />
+            <BarList
+              title="Ratings by Product"
+              description="Average published rating (out of 5)"
+              items={ratingsByProduct}
+              loading={reviewsLoading}
+              error={reviewsError}
+              limit={10}
+              emptyText="No reviews yet."
+            />
+          </div>
+        </div>
+      )}
+
+      {activeTab === "notifications" && <NotificationsPanel role="SELLER" />}
+      {activeTab === "settings" && <AccountSettings mode="settings" />}
+
+      {view === "products" && rejectedProducts.length > 0 && (
         <div role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
           <p className="flex items-center gap-2 font-semibold text-destructive">
             <AlertTriangle className="h-4 w-4" aria-hidden />
@@ -1052,7 +1277,7 @@ export function SellerDashboardClient({
         </div>
       )}
 
-      {activeTab === "products" && (
+      {view === "products" && (
         <DataTable
           title="My Products"
           description="Create, edit, upload files, and track admin review status."
@@ -1457,6 +1682,10 @@ const SELLER_TITLES: Record<string, string> = {
   products: "My Products",
   orders: "Sales",
   earnings: "Earnings",
-  reviews: "Reviews",
+  reviews: "Reviews & Ratings",
   profile: "Store Profile",
+  status: "Product Status",
+  analytics: "Analytics",
+  notifications: "Notifications",
+  settings: "Settings",
 };

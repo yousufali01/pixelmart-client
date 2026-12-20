@@ -16,7 +16,34 @@ import { cn } from "@/lib/utils";
  */
 const SERIES_CLASS = ["text-[#7057FF]", "text-[#178264] dark:text-[#18B88A]"] as const;
 
+/** Categorical slots for part-to-whole charts (validated all-pairs, light + dark). */
+export const CATEGORY_CLASS = [
+  "text-[#7057FF]",
+  "text-[#178264] dark:text-[#18B88A]",
+  "text-[#f47230] dark:text-[#e76624]",
+] as const;
+
+/** Reserved status colours — always shown with a text label. */
+export const STATUS_CLASS = {
+  good: "text-emerald-600 dark:text-emerald-400",
+  warning: "text-amber-500 dark:text-amber-400",
+  critical: "text-rose-600 dark:text-rose-400",
+  neutral: "text-slate-400 dark:text-slate-500",
+} as const;
+
 export type ValueType = "currency" | "number";
+
+/**
+ * Change between the last two complete months, in percent (the current,
+ * partial month is skipped). Null when there is no earlier month to compare.
+ */
+export function lastMonthTrend(values: number[]): number | null {
+  if (values.length < 3) return null;
+  const last = values[values.length - 2];
+  const prev = values[values.length - 3];
+  if (!prev) return null;
+  return ((last - prev) / prev) * 100;
+}
 
 export function formatValue(value: number, type: ValueType): string {
   return type === "currency" ? formatMoney(value) : value.toLocaleString("en-US");
@@ -470,6 +497,140 @@ export function BarList({
               );
             })}
           </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+export interface DonutItem {
+  key: string;
+  label: string;
+  value: number;
+  /** Text-colour class for the segment (CATEGORY_CLASS / STATUS_CLASS). */
+  colorClass: string;
+  href?: string;
+}
+
+/** Part-to-whole ring with a labelled legend (value + share always printed). */
+export function DonutChart({
+  title,
+  description,
+  items,
+  totalLabel = "Total",
+  loading = false,
+  error = null,
+  emptyText = "Nothing to show yet.",
+  className,
+}: {
+  title: string;
+  description?: string;
+  items: DonutItem[];
+  totalLabel?: string;
+  loading?: boolean;
+  error?: string | null;
+  emptyText?: string;
+  className?: string;
+}) {
+  const [active, setActive] = React.useState<string | null>(null);
+  const total = items.reduce((sum, i) => sum + Math.max(0, i.value), 0);
+  const size = 168;
+  const stroke = 22;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const gap = items.filter((i) => i.value > 0).length > 1 ? 3 : 0;
+  let offset = 0;
+  const focused = items.find((i) => i.key === active);
+
+  return (
+    <Card className={cn("h-full min-w-0 overflow-hidden", className)}>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{title}</CardTitle>
+        {description && <CardDescription>{description}</CardDescription>}
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="flex items-center gap-6">
+            <Skeleton className="h-40 w-40 shrink-0 rounded-full" />
+            <div className="w-full space-y-3">
+              {[1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-5 w-full" />
+              ))}
+            </div>
+          </div>
+        ) : error ? (
+          <p className="rounded-xl border border-dashed border-destructive/40 p-6 text-center text-sm text-destructive">{error}</p>
+        ) : total === 0 ? (
+          <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{emptyText}</p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-center gap-6">
+            <div className="relative shrink-0" style={{ width: size, height: size }}>
+              <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" role="img" aria-label={`${title} chart`}>
+                <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-muted" />
+                {items.map((item) => {
+                  if (item.value <= 0) return null;
+                  const len = (item.value / total) * c;
+                  const seg = (
+                    <circle
+                      key={item.key}
+                      cx={size / 2}
+                      cy={size / 2}
+                      r={r}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={active === item.key ? stroke + 4 : stroke}
+                      strokeDasharray={`${Math.max(0, len - gap)} ${c}`}
+                      strokeDashoffset={-offset}
+                      className={cn(item.colorClass, "cursor-pointer transition-[stroke-width,opacity] duration-200", active && active !== item.key && "opacity-40")}
+                      onPointerEnter={() => setActive(item.key)}
+                      onPointerLeave={() => setActive(null)}
+                    />
+                  );
+                  offset += len;
+                  return seg;
+                })}
+              </svg>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="font-display text-2xl font-bold tabular-nums">
+                  {(focused ? focused.value : total).toLocaleString("en-US")}
+                </span>
+                <span className="max-w-[96px] truncate text-[11px] text-muted-foreground">{focused ? focused.label : totalLabel}</span>
+              </div>
+            </div>
+            <ul className="min-w-0 flex-1 basis-[200px] space-y-2.5">
+              {items.map((item) => {
+                const pct = total ? Math.round((item.value / total) * 100) : 0;
+                const row = (
+                  <>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full bg-current", item.colorClass)} aria-hidden />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      <span className="font-semibold">{item.value.toLocaleString("en-US")}</span>
+                      <span className="ml-1.5 text-xs text-muted-foreground">{pct}%</span>
+                    </span>
+                  </>
+                );
+                const cls = cn(
+                  "flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-sm transition-colors",
+                  active === item.key ? "bg-muted" : "hover:bg-muted/60"
+                );
+                return (
+                  <li key={item.key} onPointerEnter={() => setActive(item.key)} onPointerLeave={() => setActive(null)}>
+                    {item.href ? (
+                      <Link href={item.href} className={cls}>
+                        {row}
+                      </Link>
+                    ) : (
+                      <div className={cls}>{row}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </CardContent>
     </Card>

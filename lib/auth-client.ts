@@ -34,6 +34,11 @@ export const authClient = createAuthClient({
   fetchOptions: {
     credentials: "include",
   },
+  // One session fetch per page load: refetching on every window focus burns
+  // the API's per-IP rate limit. Sign-in/out and profile saves still notify.
+  sessionOptions: {
+    refetchOnWindowFocus: false,
+  },
 });
 
 export const { signIn, signUp, signOut, useSession } = authClient;

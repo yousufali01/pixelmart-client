@@ -30,7 +30,9 @@ import {
 
 import { DashboardDialog } from "@/components/dashboard/DashboardDialog";
 import { DataTable, type ColumnDef } from "@/components/dashboard/DataTable";
-import { BarList, TrendChart } from "@/components/dashboard/Charts";
+import { AccountSettings } from "@/components/dashboard/AccountSettings";
+import { BarList, CATEGORY_CLASS, DonutChart, STATUS_CLASS, TrendChart, lastMonthTrend } from "@/components/dashboard/Charts";
+import { NotificationsPanel } from "@/components/dashboard/Notifications";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -132,6 +134,8 @@ export function AdminDashboardClient({
 }) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useDashboardTab("/dashboard/admin", ADMIN_SECTIONS, "overview", initialTab);
+  /** Sidebar shortcuts that open an existing view with a preset filter. */
+  const view = ({ buyers: "users", "seller-accounts": "users", approvals: "products" } as Record<string, string>)[activeTab] ?? activeTab;
 
   // Overview
   const [overview, setOverview] = React.useState<RecordItem | null>(null);
@@ -214,6 +218,35 @@ export function AdminDashboardClient({
   const [reasonTouched, setReasonTouched] = React.useState(false);
   const [reasonBusy, setReasonBusy] = React.useState(false);
   const [reasonError, setReasonError] = React.useState<string | null>(null);
+
+  const prevTab = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const prev = prevTab.current;
+    prevTab.current = activeTab;
+    if (activeTab === "buyers") setUserRole("buyer");
+    else if (activeTab === "seller-accounts") setUserRole("seller");
+    else if (activeTab === "users" && (prev === "buyers" || prev === "seller-accounts")) setUserRole("all");
+    if (activeTab === "approvals") setProductFilter("pending_review");
+    else if (activeTab === "products" && prev !== "products") setProductFilter("all");
+  }, [activeTab]);
+
+  // Overview: newest seller accounts (GET /admin/users?role=seller, newest first).
+  const [recentSellers, setRecentSellers] = React.useState<RecordItem[]>([]);
+  const [recentSellersLoading, setRecentSellersLoading] = React.useState(true);
+  const [recentSellersError, setRecentSellersError] = React.useState<string | null>(null);
+  const loadRecentSellers = React.useCallback(async () => {
+    setRecentSellersLoading(true);
+    setRecentSellersError(null);
+    try {
+      const res = await apiRequest<unknown>("/admin/users?role=seller&limit=5");
+      setRecentSellers(extractArray<RecordItem>(res.data).slice(0, 5));
+    } catch (err) {
+      setRecentSellersError(errText(err, "Failed to load recent sellers."));
+    } finally {
+      setRecentSellersLoading(false);
+    }
+  }, []);
+  React.useEffect(() => void loadRecentSellers(), [loadRecentSellers]);
 
   /* ------------------------------------------------------------ loaders */
 
@@ -725,6 +758,8 @@ export function AdminDashboardClient({
   const monthlyRows = monthly ?? [];
   const categoryRows = Array.isArray(ov.categoryDistribution) ? (ov.categoryDistribution as RecordItem[]) : [];
   const recentOrders = orders.slice(0, 6);
+  const productPerformance = Array.isArray(ov.productPerformance) ? (ov.productPerformance as RecordItem[]) : [];
+  const reviewSummary = (ov.reviews as RecordItem | undefined) ?? {};
 
   const topSellers = Array.isArray(ov.topSellers) ? (ov.topSellers as RecordItem[]) : [];
 
@@ -1329,8 +1364,8 @@ export function AdminDashboardClient({
             <StatCard title="Total Sellers" value={Number(byRole.seller ?? 0).toLocaleString("en-US")} subtitle={`${pendingAppCount} applications pending`} icon={Store} tone="mint" loading={overviewLoading} />
             <StatCard title="Total Products" value={totalProducts.toLocaleString("en-US")} subtitle={`${Number((ovProducts.byStatus as RecordItem | undefined)?.approved ?? 0)} approved`} icon={Package} tone="navy" loading={overviewLoading} />
             <StatCard title="Pending Approvals" value={pendingProducts.toLocaleString("en-US")} subtitle="Products awaiting review" icon={Clock3} tone="amber" loading={overviewLoading} />
-            <StatCard title="Total Orders" value={totalOrders.toLocaleString("en-US")} subtitle={`${paidOrders} paid · ${Number(ordersByStatus.refunded ?? 0)} refunded`} icon={Receipt} loading={overviewLoading} />
-            <StatCard title="Verified Gross Revenue" value={formatMoney(gmv)} subtitle="Stripe-verified sales, net of refunds" icon={CreditCard} tone="mint" loading={overviewLoading} />
+            <StatCard title="Total Orders" value={totalOrders.toLocaleString("en-US")} subtitle={`${paidOrders} paid · ${Number(ordersByStatus.refunded ?? 0)} refunded`} icon={Receipt} loading={overviewLoading} trend={lastMonthTrend(monthlyRows.map((m) => m.orders))} trendLabel="last month vs prior" />
+            <StatCard title="Verified Gross Revenue" value={formatMoney(gmv)} subtitle="Stripe-verified sales, net of refunds" icon={CreditCard} tone="mint" loading={overviewLoading} trend={lastMonthTrend(monthlyRows.map((m) => m.gmv))} trendLabel="last month vs prior" />
             <StatCard title="Platform Commission" value={formatMoney(platformCommission)} subtitle={`${commissionPercent}% of verified sales`} icon={Percent} tone="violet" loading={overviewLoading} />
           </div>
 
@@ -1349,19 +1384,185 @@ export function AdminDashboardClient({
               error={overviewError && !monthly ? overviewError : null}
               emptyText="No verified sales in the last 12 months."
             />
+            <DonutChart
+              title="User Overview"
+              description="Accounts by role"
+              totalLabel="Users"
+              items={[
+                { key: "buyer", label: "Buyers", value: Number(byRole.buyer ?? 0), colorClass: CATEGORY_CLASS[0], href: "/dashboard/admin/buyers" },
+                { key: "seller", label: "Sellers", value: Number(byRole.seller ?? 0), colorClass: CATEGORY_CLASS[1], href: "/dashboard/admin/seller-accounts" },
+                { key: "admin", label: "Admins", value: Number(byRole.admin ?? 0), colorClass: CATEGORY_CLASS[2] },
+              ]}
+              loading={overviewLoading}
+              error={overviewError}
+              emptyText="No users yet."
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <TrendChart
+              className="xl:col-span-2"
+              title="Orders & Registrations"
+              description="Verified orders and new user sign-ups per month"
+              data={monthlyRows}
+              series={[
+                { key: "orders", label: "Orders" },
+                { key: "newUsers", label: "New users" },
+              ]}
+              kind="bar"
+              valueType="number"
+              loading={monthlyLoading}
+              emptyText="No orders or registrations in the last 12 months."
+            />
+            <DonutChart
+              title="Product Overview"
+              description="Catalogue by moderation status"
+              totalLabel="Products"
+              items={[
+                { key: "approved", label: "Approved", value: Number((ovProducts.byStatus as Record<string, number> | undefined)?.approved ?? 0), colorClass: STATUS_CLASS.good, href: "/dashboard/admin/products" },
+                { key: "pending", label: "Pending review", value: Number((ovProducts.byStatus as Record<string, number> | undefined)?.pending_review ?? 0), colorClass: STATUS_CLASS.warning, href: "/dashboard/admin/approvals" },
+                { key: "rejected", label: "Rejected", value: Number((ovProducts.byStatus as Record<string, number> | undefined)?.rejected ?? 0), colorClass: STATUS_CLASS.critical },
+                { key: "other", label: "Draft & archived", value: Number((ovProducts.byStatus as Record<string, number> | undefined)?.draft ?? 0) + Number((ovProducts.byStatus as Record<string, number> | undefined)?.archived ?? 0), colorClass: STATUS_CLASS.neutral },
+              ]}
+              loading={overviewLoading}
+              error={overviewError}
+              emptyText="No products yet."
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+            <div className="min-w-0 xl:col-span-2">
+              <DataTable
+                title="Recent Orders"
+                description="Latest marketplace orders"
+                columns={orderColumns.filter((c) => ["id", "buyer", "amount", "date", "status"].includes(c.key))}
+                data={recentOrders}
+                rowKey={(row, idx) => getId(row) || String(idx)}
+                loading={ordersLoading}
+                error={ordersError}
+                onRetry={loadOrders}
+                emptyTitle="No orders yet"
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => setActiveTab("orders")}>
+                    View all
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                }
+              />
+            </div>
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Store className="h-4 w-4 text-primary" />
+                  Recent Seller Registrations
+                </CardTitle>
+                <CardDescription>Newest seller accounts</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {recentSellersLoading ? (
+                  <div className="space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-11 animate-pulse rounded-xl bg-muted" />
+                    ))}
+                  </div>
+                ) : recentSellersError ? (
+                  <div className="space-y-2 text-sm text-destructive">
+                    <p>{recentSellersError}</p>
+                    <Button size="sm" variant="outline" onClick={() => void loadRecentSellers()}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : recentSellers.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">No seller accounts yet.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {recentSellers.map((u) => {
+                      const profile = (u.sellerProfile as RecordItem | null | undefined) ?? null;
+                      const nm = String(profile?.shopName ?? u.name ?? "Seller");
+                      return (
+                        <li key={getId(u)} className="flex items-center gap-3">
+                          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                            {nm.slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <Link href={`/sellers/${getId(u)}`} className="block truncate text-sm font-medium hover:text-primary">
+                              {nm}
+                            </Link>
+                            <p className="truncate text-xs text-muted-foreground">{String(u.email ?? "")}</p>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">{formatDate(u.createdAt)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <Button size="sm" variant="outline" className="mt-4 w-full" onClick={() => setActiveTab("seller-accounts")}>
+                  View all sellers
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3">
+            <BarList
+              title="Top Selling Products"
+              description="By verified units sold"
+              items={productPerformance.map((p, idx) => ({
+                key: String(p.productId ?? idx),
+                label: String(p.title ?? "Product"),
+                value: Number(p.unitsSold ?? 0),
+                meta: `${formatMoney(p.revenue ?? 0)} revenue · ${Number(p.orders ?? 0)} orders`,
+                href: p.slug ? `/product/${String(p.slug)}` : undefined,
+                thumbnailUrl: String(p.thumbnailUrl ?? ""),
+              }))}
+              loading={overviewLoading}
+              limit={5}
+              emptyText="No verified sales yet."
+            />
+            <BarList
+              title="Category Distribution"
+              description="Approved products per category"
+              items={categoryRows.map((c) => ({
+                key: String(c.category),
+                label: String(c.name ?? c.category),
+                value: Number(c.approvedProducts ?? 0),
+                meta: `${Number(c.unitsSold ?? 0)} sold · ${formatMoney(c.revenue ?? 0)} revenue`,
+                href: `/categories/${String(c.category)}`,
+              }))}
+              loading={overviewLoading}
+              limit={6}
+              emptyText="No categories yet."
+            />
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <ShieldCheck className="h-4 w-4 text-primary" />
-                  Moderation Queues
+                  System Overview
                 </CardTitle>
-                <CardDescription>Items awaiting admin action</CardDescription>
+                <CardDescription>Verified totals and queues awaiting action</CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
+                <dl className="mb-3 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["Verified revenue", formatMoney(gmv)],
+                      ["Commission", formatMoney(platformCommission)],
+                      ["Refunded", formatMoney(ovOrders.refundedSales ?? 0)],
+                      ["Paid orders", String(paidOrders)],
+                      ["Pending orders", String(Number(ordersByStatus.pending ?? 0))],
+                      ["Succeeded payments", String(Number((ovPayments.byStatus as RecordItem | undefined)?.succeeded ?? 0))],
+                    ] as const
+                  ).map(([k, v]) => (
+                    <div key={k} className="rounded-xl border border-border/70 px-3 py-2">
+                      <dt className="text-[11px] text-muted-foreground">{k}</dt>
+                      <dd className="font-display text-sm font-semibold tabular-nums">{overviewLoading ? "…" : v}</dd>
+                    </div>
+                  ))}
+                </dl>
                 {(
                   [
                     ["Seller Applications", pendingAppCount, "sellers"],
-                    ["Product Submissions", pendingProducts, "products"],
+                    ["Product Submissions", pendingProducts, "approvals"],
                     ["Payments Needing Review", paymentsNeedingReview, "payments"],
                     ["Hidden Reviews", hiddenReviews, "reviews"],
                   ] as const
@@ -1373,7 +1574,6 @@ export function AdminDashboardClient({
                       if (tab === "payments") setPaymentNeedsReview(true);
                       if (tab === "reviews") setReviewStatus("hidden");
                       if (tab === "sellers") setAppStatus("pending");
-                      if (tab === "products") setProductFilter("pending_review");
                       setActiveTab(tab);
                     }}
                     className="group flex w-full items-center justify-between rounded-xl border border-transparent bg-muted/50 px-4 py-3 text-left transition-colors hover:border-primary/20 hover:bg-primary/5"
@@ -1394,58 +1594,45 @@ export function AdminDashboardClient({
               </CardContent>
             </Card>
           </div>
+        </div>
+      )}
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-            <TrendChart
-              className="xl:col-span-2"
-              title="Orders & Registrations"
-              description="Verified orders and new user sign-ups per month"
-              data={monthlyRows}
-              series={[
-                { key: "orders", label: "Orders" },
-                { key: "newUsers", label: "New users" },
-              ]}
-              kind="bar"
-              valueType="number"
-              loading={monthlyLoading}
-              emptyText="No orders or registrations in the last 12 months."
-            />
-            <BarList
-              title="Category Distribution"
-              description="Approved products per category"
-              items={categoryRows.map((c) => ({
-                key: String(c.category),
-                label: String(c.name ?? c.category),
-                value: Number(c.approvedProducts ?? 0),
-                meta: `${Number(c.unitsSold ?? 0)} sold · ${formatMoney(c.revenue ?? 0)} revenue`,
-                href: `/categories/${String(c.category)}`,
-              }))}
-              loading={overviewLoading}
-              limit={7}
-              emptyText="No categories yet."
-            />
+      {activeTab === "analytics" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard title="Verified Gross Revenue" value={formatMoney(gmv)} subtitle="Net of refunds" icon={CreditCard} tone="mint" loading={overviewLoading} trend={lastMonthTrend(monthlyRows.map((m) => m.gmv))} trendLabel="last month vs prior" />
+            <StatCard title="Platform Commission" value={formatMoney(platformCommission)} subtitle={`${commissionPercent}% of verified sales`} icon={Percent} loading={overviewLoading} trend={lastMonthTrend(monthlyRows.map((m) => m.commission))} trendLabel="last month vs prior" />
+            <StatCard title="Published Reviews" value={Number(reviewSummary.published ?? 0)} subtitle={`${Number(reviewSummary.hidden ?? 0)} hidden by moderators`} icon={MessageSquareWarning} tone="navy" loading={overviewLoading} />
+            <StatCard title="Average Rating" value={Number(reviewSummary.avgRating ?? 0) ? Number(reviewSummary.avgRating).toFixed(2) : "—"} subtitle="Across published reviews" icon={CheckSquare} tone="amber" loading={overviewLoading} />
           </div>
-
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-            <div className="min-w-0 xl:col-span-2">
-              <DataTable
-                title="Recent Orders"
-                description="Latest marketplace orders"
-                columns={orderColumns.filter((c) => ["id", "buyer", "amount", "status"].includes(c.key))}
-                data={recentOrders}
-                rowKey={(row, idx) => getId(row) || String(idx)}
-                loading={ordersLoading}
-                error={ordersError}
-                onRetry={loadOrders}
-                emptyTitle="No orders yet"
-                actions={
-                  <Button size="sm" variant="ghost" onClick={() => setActiveTab("orders")}>
-                    View all
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                }
-              />
-            </div>
+          <TrendChart
+            title="Monthly Revenue"
+            description="Verified gross sales and platform commission, last 12 months"
+            data={monthlyRows}
+            series={[
+              { key: "gmv", label: "Gross revenue" },
+              { key: "commission", label: "Commission" },
+            ]}
+            loading={monthlyLoading}
+            emptyText="No verified sales in the last 12 months."
+          />
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <BarList
+              title="Revenue by Category"
+              description="Verified sales net of refunds"
+              items={categoryRows
+                .map((c) => ({
+                  key: String(c.category),
+                  label: String(c.name ?? c.category),
+                  value: Number(c.revenue ?? 0),
+                  meta: `${Number(c.unitsSold ?? 0)} units · ${Number(c.approvedProducts ?? 0)} approved products`,
+                }))
+                .sort((a, b) => b.value - a.value)}
+              valueType="currency"
+              loading={overviewLoading}
+              limit={8}
+              emptyText="No category sales yet."
+            />
             <BarList
               title="Top Sellers"
               description="By verified gross sales"
@@ -1458,16 +1645,54 @@ export function AdminDashboardClient({
               }))}
               valueType="currency"
               loading={overviewLoading}
-              limit={5}
+              limit={8}
               emptyText="No verified sales yet."
             />
           </div>
+          <BarList
+            title="Product Performance"
+            description="Top products by verified revenue"
+            items={productPerformance.map((p, idx) => ({
+              key: String(p.productId ?? idx),
+              label: String(p.title ?? "Product"),
+              value: Number(p.revenue ?? 0),
+              meta: `${Number(p.unitsSold ?? 0)} units · ${formatMoney(p.commission ?? 0)} commission · ★ ${Number((p.rating as RecordItem | undefined)?.avg ?? 0).toFixed(1)}`,
+              href: p.slug ? `/product/${String(p.slug)}` : undefined,
+              thumbnailUrl: String(p.thumbnailUrl ?? ""),
+            }))}
+            valueType="currency"
+            loading={overviewLoading}
+            limit={10}
+            emptyText="No verified sales yet."
+          />
+          <DataTable
+            title="Monthly Report"
+            description="Orders, verified revenue and registrations per month"
+            columns={[
+              { key: "month", header: "Month", render: (m) => <span className="font-medium">{String(m.fullLabel)}</span> },
+              { key: "orders", header: "Orders", render: (m) => Number(m.orders) },
+              { key: "gmv", header: "Gross revenue", render: (m) => formatMoney(m.gmv) },
+              { key: "commission", header: "Commission", render: (m) => formatMoney(m.commission) },
+              { key: "newUsers", header: "New users", render: (m) => Number(m.newUsers) },
+            ]}
+            data={[...monthlyRows].reverse() as unknown as RecordItem[]}
+            rowKey={(m) => String(m.fullLabel)}
+            loading={monthlyLoading}
+            error={overviewError}
+            onRetry={loadOverview}
+            emptyTitle="No monthly data yet"
+            pageSize={12}
+          />
         </div>
       )}
 
-      {activeTab === "users" && (
+      {activeTab === "notifications" && <NotificationsPanel role="ADMIN" />}
+      {activeTab === "profile" && <AccountSettings mode="profile" />}
+      {activeTab === "settings" && <AccountSettings mode="settings" />}
+
+      {view === "users" && (
         <DataTable
-          title="Users & Roles"
+          title={activeTab === "buyers" ? "Buyer Accounts" : activeTab === "seller-accounts" ? "Seller Accounts" : "Users & Roles"}
           description="Search accounts, change roles, and suspend or reactivate access."
           columns={userColumns}
           data={users}
@@ -1542,10 +1767,10 @@ export function AdminDashboardClient({
         />
       )}
 
-      {activeTab === "products" && (
+      {view === "products" && (
         <DataTable
-          title="Product Approvals"
-          description="Review submitted digital products before they go live."
+          title={activeTab === "approvals" ? "Product Approvals" : "Products"}
+          description={activeTab === "approvals" ? "Review submitted digital products before they go live." : "Every product on the marketplace, filterable by status."}
           columns={productColumns}
           data={products}
           rowKey={(row, idx) => getId(row) || String(idx)}
@@ -2119,11 +2344,18 @@ const ADMIN_TITLES: Record<string, string> = {
   overview: "Admin Dashboard",
   users: "Users & Roles",
   sellers: "Seller Applications",
-  products: "Product Moderation",
+  products: "Products",
   orders: "Orders",
   payments: "Payments",
   commission: "Commission",
-  reviews: "Review Moderation",
+  reviews: "Reviews & Ratings",
+  buyers: "Buyers",
+  "seller-accounts": "Sellers",
+  approvals: "Product Approvals",
+  analytics: "Reports & Analytics",
+  notifications: "Notifications",
+  profile: "Profile",
+  settings: "Settings",
 };
 
 function AlertNote() {

@@ -9,25 +9,38 @@ export const BUYER_SECTIONS = {
   purchases: "orders",
   downloads: "downloads",
   reviews: "reviews",
+  notifications: "notifications",
   profile: "profile",
+  settings: "settings",
 } as const;
 
 export const SELLER_SECTIONS = {
   products: "products",
+  status: "status",
   sales: "orders",
   earnings: "earnings",
   reviews: "reviews",
+  analytics: "analytics",
+  notifications: "notifications",
   profile: "profile",
+  settings: "settings",
 } as const;
 
 export const ADMIN_SECTIONS = {
   users: "users",
+  buyers: "buyers",
+  "seller-accounts": "seller-accounts",
   sellers: "sellers",
   products: "products",
+  approvals: "approvals",
   orders: "orders",
   payments: "payments",
   reviews: "reviews",
   commission: "commission",
+  analytics: "analytics",
+  notifications: "notifications",
+  profile: "profile",
+  settings: "settings",
 } as const;
 
 export type SectionMap = Readonly<Record<string, string>>;

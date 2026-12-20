@@ -15,6 +15,10 @@ const TITLES: Record<string, string> = {
   earnings: "Earnings",
   reviews: "Product Reviews",
   profile: "Seller Profile",
+  status: "Product Status",
+  analytics: "Analytics",
+  notifications: "Notifications",
+  settings: "Settings",
 };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -27,6 +31,6 @@ export default async function SellerSectionPage({ params }: Params) {
   const tab = sectionTab(SELLER_SECTIONS, section);
   if (!tab) notFound();
 
-  const session = await requireRole(["SELLER", "ADMIN"], `/dashboard/seller/${section}`);
+  const session = await requireRole(["SELLER"], `/dashboard/seller/${section}`);
   return <SellerDashboardClient initialTab={tab} sellerName={session.user.name || session.user.email} />;
 }

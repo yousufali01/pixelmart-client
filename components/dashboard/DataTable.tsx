@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 
 import { EmptyState, ErrorState } from "@/components/shared/States";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,8 @@ interface DataTableProps<T> {
   emptyTitle?: string;
   emptyDescription?: string;
   actions?: React.ReactNode;
+  /** Rows per page; tables longer than this get pagination. 0 disables it. */
+  pageSize?: number;
 }
 
 export function DataTable<T>({
@@ -41,7 +43,16 @@ export function DataTable<T>({
   emptyTitle = "No records found",
   emptyDescription = "Data from the server will appear here once available.",
   actions,
+  pageSize = 10,
 }: DataTableProps<T>) {
+  const [page, setPage] = React.useState(1);
+  const pageCount = pageSize > 0 ? Math.max(1, Math.ceil(data.length / pageSize)) : 1;
+  // Filters and refreshes change the data: keep the page in range.
+  React.useEffect(() => {
+    setPage((p) => Math.min(p, pageCount));
+  }, [pageCount]);
+  const rows = pageSize > 0 ? data.slice((page - 1) * pageSize, page * pageSize) : data;
+
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -89,9 +100,9 @@ export function DataTable<T>({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60 bg-card">
-                {data.map((row, idx) => (
+                {rows.map((row, idx) => (
                   <tr
-                    key={rowKey(row, idx)}
+                    key={rowKey(row, (page - 1) * pageSize + idx)}
                     className="transition-colors hover:bg-muted/30"
                   >
                     {columns.map((col) => (
@@ -103,6 +114,24 @@ export function DataTable<T>({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && !error && pageCount > 1 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span>
+              Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, data.length)} of {data.length}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button type="button" variant="outline" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} aria-label="Previous page">
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              <span className="min-w-16 text-center font-medium text-foreground">
+                Page {page} of {pageCount}
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => setPage((p) => Math.min(pageCount, p + 1))} disabled={page >= pageCount} aria-label="Next page">
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
         )}
       </CardContent>

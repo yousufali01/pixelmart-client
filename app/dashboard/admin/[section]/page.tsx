@@ -17,6 +17,13 @@ const TITLES: Record<string, string> = {
   payments: "Payment Management",
   reviews: "Review Management",
   commission: "Commission",
+  buyers: "Buyers",
+  "seller-accounts": "Sellers",
+  approvals: "Product Approvals",
+  analytics: "Reports & Analytics",
+  notifications: "Notifications",
+  profile: "Profile",
+  settings: "Settings",
 };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {

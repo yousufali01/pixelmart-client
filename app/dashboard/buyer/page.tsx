@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Buyer Dashboard" };
 
 export default async function BuyerDashboardPage() {
-  const session = await requireRole(["BUYER", "SELLER", "ADMIN"], "/dashboard/buyer");
+  const session = await requireRole(["BUYER"], "/dashboard/buyer");
 
   return (
     <BuyerDashboardClient

@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,9 @@ interface StatCardProps {
   tone?: StatTone;
   loading?: boolean;
   className?: string;
+  /** Month-over-month change in percent; omit when there is no history. */
+  trend?: number | null;
+  trendLabel?: string;
 }
 
 const TONES: Record<StatTone, string> = {
@@ -32,6 +35,8 @@ export function StatCard({
   tone = "violet",
   loading = false,
   className,
+  trend = null,
+  trendLabel = "vs last month",
 }: StatCardProps) {
   return (
     <div
@@ -64,6 +69,24 @@ export function StatCard({
         ) : (
           <p className="mt-1.5 truncate text-xs text-muted-foreground">{subtitle}</p>
         ))}
+      {!loading && trend !== null && Number.isFinite(trend) && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs">
+          <span
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold",
+              Math.abs(trend) < 0.05
+                ? "bg-muted text-muted-foreground"
+                : trend > 0
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                  : "bg-rose-500/10 text-rose-700 dark:text-rose-400"
+            )}
+          >
+            {Math.abs(trend) < 0.05 ? null : trend > 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+            {Math.abs(trend) < 0.05 ? "0%" : `${trend > 0 ? "+" : ""}${trend.toFixed(Math.abs(trend) < 10 ? 1 : 0)}%`}
+          </span>
+          <span className="text-muted-foreground">{trendLabel}</span>
+        </p>
+      )}
     </div>
   );
 }
