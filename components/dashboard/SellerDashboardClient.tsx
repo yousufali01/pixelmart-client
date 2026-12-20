@@ -979,7 +979,7 @@ export function SellerDashboardClient({
               <DataTable
                 title="Recent Sales"
                 description="Your latest verified orders"
-                columns={orderColumns.filter((c) => ["product", "buyer", "amount", "net", "date"].includes(c.key))}
+                columns={orderColumns.filter((c) => ["product", "amount", "net", "date"].includes(c.key))}
                 data={soldOrders.slice(0, 6)}
                 rowKey={(row, idx) => getId(row) || String(idx)}
                 loading={ordersLoading}

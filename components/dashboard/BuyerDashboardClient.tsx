@@ -690,7 +690,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
       header: "Order",
       render: (row) => (
         <span className="font-mono text-xs font-medium">
-          #{String(row.orderNumber ?? getId(row)).slice(-8)}
+          #{orderRef(row.orderNumber ?? getId(row))}
         </span>
       ),
     },
@@ -791,7 +791,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
             <p className="text-xs text-muted-foreground">
               {item.files.length} file{item.files.length === 1 ? "" : "s"}
               {totalSize > 0 && ` · ${formatFileSize(totalSize)}`}
-              {item.orderNumber && ` · #${item.orderNumber.slice(-8)}`}
+              {item.orderNumber && ` · #${orderRef(item.orderNumber)}`}
             </p>
           </div>
         );
@@ -1055,7 +1055,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
                         <span className="truncate font-medium">{p.title}</span>
                       )}
                       <p className="text-xs text-muted-foreground">
-                        {formatMoney(p.lineTotal)} · {formatDate(p.purchasedAt)} · #{p.orderNumber.slice(-8)}
+                        {formatMoney(p.lineTotal)} · {formatDate(p.purchasedAt)} · #{orderRef(p.orderNumber)}
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-1.5">
@@ -1367,7 +1367,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
         title="Order Details"
         description={
           selectedOrder
-            ? `Order #${String(selectedOrder.orderNumber ?? getId(selectedOrder)).slice(-8)}`
+            ? `Order #${orderRef(selectedOrder.orderNumber ?? getId(selectedOrder))}`
             : undefined
         }
       >
@@ -1519,7 +1519,7 @@ export function BuyerDashboardClient({ initialUser, initialTab }: BuyerDashboard
                 {reviewablePurchases.length === 0 && <option value="">No purchases left to review</option>}
                 {reviewablePurchases.map((p) => (
                   <option key={p.key} value={`${p.orderId}:${p.productId}`}>
-                    {p.title} — order #{p.orderNumber.slice(-8)}
+                    {p.title} — order #{orderRef(p.orderNumber)}
                   </option>
                 ))}
               </select>
@@ -1617,3 +1617,9 @@ const BUYER_TITLES: Record<string, string> = {
   reviews: "My Reviews",
   profile: "Profile",
 };
+
+/** Order numbers show in full; a raw 24-hex database id is shortened to its last 8. */
+function orderRef(value: unknown): string {
+  const ref = String(value ?? "");
+  return /^[a-f0-9]{24}$/i.test(ref) ? ref.slice(-8) : ref;
+}

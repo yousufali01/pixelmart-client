@@ -1324,7 +1324,7 @@ export function AdminDashboardClient({
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard title="Total Users" value={totalUsers.toLocaleString("en-US")} subtitle={`${Number(byRole.admin ?? 0)} admin accounts`} icon={Users} loading={overviewLoading} />
+            <StatCard title="Total Users" value={totalUsers.toLocaleString("en-US")} subtitle={`${Number(byRole.admin ?? 0)} admin account${Number(byRole.admin ?? 0) === 1 ? "" : "s"}`} icon={Users} loading={overviewLoading} />
             <StatCard title="Total Buyers" value={Number(byRole.buyer ?? 0).toLocaleString("en-US")} subtitle="Accounts that can purchase" icon={UserRound} tone="sky" loading={overviewLoading} />
             <StatCard title="Total Sellers" value={Number(byRole.seller ?? 0).toLocaleString("en-US")} subtitle={`${pendingAppCount} applications pending`} icon={Store} tone="mint" loading={overviewLoading} />
             <StatCard title="Total Products" value={totalProducts.toLocaleString("en-US")} subtitle={`${Number((ovProducts.byStatus as RecordItem | undefined)?.approved ?? 0)} approved`} icon={Package} tone="navy" loading={overviewLoading} />
@@ -1431,7 +1431,7 @@ export function AdminDashboardClient({
               <DataTable
                 title="Recent Orders"
                 description="Latest marketplace orders"
-                columns={orderColumns.filter((c) => ["id", "buyer", "items", "amount", "status"].includes(c.key))}
+                columns={orderColumns.filter((c) => ["id", "buyer", "amount", "status"].includes(c.key))}
                 data={recentOrders}
                 rowKey={(row, idx) => getId(row) || String(idx)}
                 loading={ordersLoading}
